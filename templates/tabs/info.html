@@ -63,7 +63,7 @@
             {{ ds_button("Reset Password", type="submit") }}
           </form>
 
-          <div class="ds-form-actions" style="margin-top:var(--ds-space-3);">
+           <div class="ds-form-actions" style="margin-top:var(--ds-space-3);">
             {% if client_user.role == "disabled" %}
               <form action="{{ url_for('reactivate_client_login', client_id=client.id) }}" method="POST" style="margin:0;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -76,8 +76,17 @@
                 {{ ds_button("Deactivate Login", type="submit", variant="danger") }}
               </form>
             {% endif %}
-          </div>
-        {% endif %}
+           </div>
+
+           <form style="margin-top:var(--ds-space-4);" action="{{ url_for('update_client_budget_access', client_id=client.id) }}" method="POST">
+             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+             <input type="hidden" name="enabled" value="{{ '0' if client_user.budget_access else '1' }}">
+             <p class="ds-field__hint" style="margin-bottom:var(--ds-space-2);">
+               Personal budget: {{ ds_badge(("Enabled" if client_user.budget_access else "Not enabled"), variant=("success" if client_user.budget_access else "neutral")) }}
+             </p>
+             {{ ds_button(("Disable Budget Access" if client_user.budget_access else "Enable Budget Access"), type="submit", variant=("secondary" if client_user.budget_access else "primary")) }}
+           </form>
+         {% endif %}
 
       {% else %}
         {{ ds_input("name_readonly", label="Name", value=client.name, attrs="disabled") }}

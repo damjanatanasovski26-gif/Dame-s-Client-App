@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from werkzeug.security import generate_password_hash
 from openpyxl import Workbook
 
-from app import app, db, Client, ClientGoal, FoodItem, FoodLogEntry, Measurement, Payment, SessionLog, StrengthLogEntry, User, import_capnutra_foods, is_probable_nutrition_label, parse_capnutra_food_rows, parse_capnutra_total_pages, parse_label_text, scan_label_file_text, seed_reference_foods
+from app import app, db, BudgetDay, BudgetWeek, Client, ClientGoal, FoodItem, FoodLogEntry, Measurement, Payment, SessionLog, StrengthLogEntry, User, import_capnutra_foods, is_probable_nutrition_label, parse_capnutra_food_rows, parse_capnutra_total_pages, parse_label_text, scan_label_file_text, seed_reference_foods
 
 
 class TrainerAppTests(unittest.TestCase):
@@ -112,6 +112,44 @@ class TrainerAppTests(unittest.TestCase):
             self.assertIsNotNone(created)
             self.assertEqual(created.role, "client")
             self.assertEqual(created.client_id, client_id)
+
+    def test_admin_can_enable_budget_access_for_client(self):
+        client_id = self._create_client(name="Budget Client")
+        self._create_user("admin", "admin123", role="admin")
+        client_user_id = self._create_user("budget_client", "pass123", client_id=client_id)
+        self._login("admin", "admin123")
+
+        response = self.client.post(
+            f"/client/{client_id}/budget-access",
+            data={"enabled": "1"},
+            follow_redirects=False,
+        )
+        self.assertEqual(response.status_code, 302)
+        with app.app_context():
+            self.assertTrue(db.session.get(User, client_user_id).budget_access)
+
+    def test_budget_entries_are_isolated_by_account(self):
+        client_id = self._create_client(name="Budget Client")
+        admin_id = self._create_user("admin", "admin123", role="admin")
+        client_user_id = self._create_user("budget_client", "pass123", client_id=client_id)
+        with app.app_context():
+            db.session.get(User, client_user_id).budget_access = True
+            db.session.commit()
+
+        self._login("admin", "admin123")
+        self.client.post("/admin/budget/set-weekly", data={"week_start": "2026-10-19", "weekly_budget": "7000"})
+        self.client.post("/admin/budget/log-day", data={"day": "2026-10-19", "spent": "1000"})
+        self.client.get("/logout")
+
+        self._login("budget_client", "pass123")
+        self.client.post("/admin/budget/set-weekly", data={"week_start": "2026-10-19", "weekly_budget": "3500"})
+        self.client.post("/admin/budget/log-day", data={"day": "2026-10-19", "spent": "500"})
+
+        with app.app_context():
+            self.assertEqual(BudgetWeek.query.filter_by(user_id=admin_id).one().weekly_budget, 7000)
+            self.assertEqual(BudgetDay.query.filter_by(user_id=admin_id).one().spent, 1000)
+            self.assertEqual(BudgetWeek.query.filter_by(user_id=client_user_id).one().weekly_budget, 3500)
+            self.assertEqual(BudgetDay.query.filter_by(user_id=client_user_id).one().spent, 500)
 
     def test_session_limit_blocks_extra_session(self):
         client_id = self._create_client(name="Charlie", weekly_sessions=3)

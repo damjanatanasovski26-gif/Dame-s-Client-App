@@ -43,6 +43,11 @@ except ImportError:
     requests = None
 
 try:
+    from pywebpush import webpush
+except ImportError:
+    webpush = None
+
+try:
     from bs4 import BeautifulSoup
 except ImportError:
     BeautifulSoup = None
@@ -124,6 +129,9 @@ app.config["GOOGLE_VISION_FEATURE_TYPE"] = os.environ.get("GOOGLE_VISION_FEATURE
 app.config["GOOGLE_VISION_LANGUAGE_HINTS"] = os.environ.get("GOOGLE_VISION_LANGUAGE_HINTS", "en,mk,sq").strip()
 app.config["TESSERACT_CMD"] = os.environ.get("TESSERACT_CMD", "").strip()
 app.config["TESSERACT_LANGS"] = os.environ.get("TESSERACT_LANGS", "eng+mkd+sqi+deu").strip()
+app.config["PUSH_VAPID_PUBLIC_KEY"] = os.environ.get("PUSH_VAPID_PUBLIC_KEY", "").strip()
+app.config["PUSH_VAPID_PRIVATE_KEY"] = os.environ.get("PUSH_VAPID_PRIVATE_KEY", "").strip()
+app.config["PUSH_VAPID_SUBJECT"] = os.environ.get("PUSH_VAPID_SUBJECT", "mailto:admin@example.com").strip()
 
 os.makedirs(app.config["UPLOAD_PROGRESS_DIR"], exist_ok=True)
 os.makedirs(app.config["UPLOAD_LABEL_DIR"], exist_ok=True)
@@ -465,14 +473,24 @@ class Payment(db.Model):
 
 class BudgetWeek(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    week_start = db.Column(db.Date, unique=True, nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    week_start = db.Column(db.Date, nullable=False)
     weekly_budget = db.Column(db.Integer, nullable=False, default=0)
+
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "week_start", name="uq_budget_week_user_week"),
+    )
 
 
 class BudgetDay(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    day = db.Column(db.Date, unique=True, nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    day = db.Column(db.Date, nullable=False)
     spent = db.Column(db.Integer, nullable=False, default=0)
+
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "day", name="uq_budget_day_user_day"),
+    )
 
 
 class User(db.Model):
@@ -487,8 +505,48 @@ class User(db.Model):
     # client users link to a Client profile
     client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=True)
     must_change_password = db.Column(db.Boolean, nullable=False, default=False)
+    budget_access = db.Column(db.Boolean, nullable=False, default=False)
     last_login_at = db.Column(db.DateTime, nullable=True)
     last_seen_at = db.Column(db.DateTime, nullable=True)
+
+
+class PushSubscription(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
+    endpoint = db.Column(db.Text, nullable=False, unique=True)
+    p256dh = db.Column(db.Text, nullable=False)
+    auth = db.Column(db.Text, nullable=False)
+    user_agent = db.Column(db.String(300))
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+    updated_at = db.Column(db.DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+    last_seen_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+
+
+class PaymentReminderLog(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
+    payment_id = db.Column(db.Integer, db.ForeignKey("payment.id"), nullable=False, index=True)
+    reminder_key = db.Column(db.String(20), nullable=False)
+    sent_on = db.Column(db.Date, nullable=False, default=date.today, index=True)
+    created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+
+    __table_args__ = (
+        db.UniqueConstraint("client_id", "payment_id", "reminder_key", name="uq_payment_reminder_once"),
+    )
+
+
+class WeightReminderLog(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
+    reminder_key = db.Column(db.String(20), nullable=False, default="daily_weight")
+    sent_on = db.Column(db.Date, nullable=False, default=date.today, index=True)
+    created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+
+    __table_args__ = (
+        db.UniqueConstraint("client_id", "reminder_key", "sent_on", name="uq_weight_reminder_once_per_day"),
+    )
 
 
 class LoginThrottle(db.Model):
@@ -525,6 +583,11 @@ def current_user():
     if not uid:
         return None
     return User.query.filter_by(id=uid).first()
+
+
+def can_use_budget(user=None):
+    user = user or current_user()
+    return bool(user and (user.role == "admin" or user.budget_access))
 
 
 def parse_ddmmyyyy(s: str):
@@ -2565,17 +2628,18 @@ def payment_due_date(payment: Payment) -> date:
 BUDGET_DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
-def get_budget_week(ws: date):
-    return BudgetWeek.query.filter_by(week_start=ws).first()
+def get_budget_week(user_id: int, ws: date):
+    return BudgetWeek.query.filter_by(user_id=user_id, week_start=ws).first()
 
 
-def build_budget_week_view(ws: date):
-    week = get_budget_week(ws)
+def build_budget_week_view(user_id: int, ws: date):
+    week = get_budget_week(user_id, ws)
     weekly_budget = week.weekly_budget if week else 0
     daily_budget = round(weekly_budget / 7) if weekly_budget else 0
 
     entries = {
         e.day: e for e in BudgetDay.query.filter(
+            BudgetDay.user_id == user_id,
             BudgetDay.day >= ws, BudgetDay.day <= ws + timedelta(days=6)
         ).all()
     }
@@ -2629,8 +2693,8 @@ def build_budget_week_view(ws: date):
     }
 
 
-def budget_day_ajax_payload(d: date):
-    view = build_budget_week_view(week_start(d))
+def budget_day_ajax_payload(user_id: int, d: date):
+    view = build_budget_week_view(user_id, week_start(d))
     day_data = next(x for x in view["days"] if x["date"] == d)
     return {
         "ok": True,
@@ -2650,17 +2714,17 @@ def budget_day_ajax_payload(d: date):
             "week_over": view["week_over"],
             "over_amount": view["over_amount"],
         },
-        "all_time_savings": compute_all_time_savings(),
+        "all_time_savings": compute_all_time_savings(user_id),
     }
 
 
-def compute_all_time_savings() -> int:
+def compute_all_time_savings(user_id: int) -> int:
     total = 0
     week_daily_cache = {}
-    for entry in BudgetDay.query.all():
+    for entry in BudgetDay.query.filter_by(user_id=user_id).all():
         ws = week_start(entry.day)
         if ws not in week_daily_cache:
-            week = get_budget_week(ws)
+            week = get_budget_week(user_id, ws)
             week_daily_cache[ws] = round(week.weekly_budget / 7) if week else 0
         total += week_daily_cache[ws] - entry.spent
     return total
@@ -2704,6 +2768,33 @@ def import_capnutra_command():
     )
 
 
+@app.cli.command("generate-push-keys")
+def generate_push_keys_command():
+    """Generate VAPID keys for browser push notifications."""
+    try:
+        from cryptography.hazmat.primitives.asymmetric import ec
+    except ImportError as exc:
+        raise click.ClickException("Install pywebpush/cryptography before generating push keys.") from exc
+
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    private_numbers = private_key.private_numbers()
+    public_numbers = private_key.public_key().public_numbers()
+    private_raw = private_numbers.private_value.to_bytes(32, "big")
+    public_raw = (
+        b"\x04"
+        + public_numbers.x.to_bytes(32, "big")
+        + public_numbers.y.to_bytes(32, "big")
+    )
+
+    def b64url(raw):
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    click.echo("Set these environment variables:")
+    click.echo(f"PUSH_VAPID_PUBLIC_KEY={b64url(public_raw)}")
+    click.echo(f"PUSH_VAPID_PRIVATE_KEY={b64url(private_raw)}")
+    click.echo("PUSH_VAPID_SUBJECT=mailto:you@example.com")
+
+
 def get_current_plan(client_id: int):
     """Returns (sessions_per_week, current_status dict or None) based on latest payment."""
     today = date.today()
@@ -2729,6 +2820,229 @@ def get_current_plan(client_id: int):
         "sessions_per_week": latest_payment.sessions_per_week,
     }
     return latest_payment.sessions_per_week, status
+
+
+PAYMENT_REMINDER_DAYS = {7, 3, 1}
+
+
+def push_notifications_configured() -> bool:
+    return bool(
+        app.config.get("PUSH_VAPID_PUBLIC_KEY")
+        and app.config.get("PUSH_VAPID_PRIVATE_KEY")
+        and app.config.get("PUSH_VAPID_SUBJECT")
+    )
+
+
+def payment_reminder_key(days_left: int) -> str | None:
+    if days_left in PAYMENT_REMINDER_DAYS:
+        return f"{days_left}d"
+    if days_left < 0:
+        return "overdue"
+    return None
+
+
+def payment_reminder_message(client: Client, payment: Payment, days_left: int):
+    due = payment_due_date(payment)
+    if days_left >= 0:
+        title = "Payment reminder"
+        body = f"{client.name}, your training payment is due in {days_left} day(s), on {due.strftime('%d/%m/%Y')}."
+    else:
+        title = "Payment overdue"
+        body = f"{client.name}, your training payment was due on {due.strftime('%d/%m/%Y')}."
+    return {
+        "title": title,
+        "body": body,
+        "icon": "/static/images/barbell.png",
+        "badge": "/static/images/barbell.png",
+        "url": f"/client/{client.id}?tab=payments",
+        "tag": f"payment-reminder-{client.id}-{payment.id}-{payment_reminder_key(days_left)}",
+    }
+
+
+def weight_reminder_message(client: Client):
+    return {
+        "title": "Daily weight reminder",
+        "body": "Please log your weight for the day.",
+        "icon": "/static/images/barbell.png",
+        "badge": "/static/images/barbell.png",
+        "url": f"/client/{client.id}?tab=stats",
+        "tag": f"weight-reminder-{client.id}-{date.today().isoformat()}",
+    }
+
+
+def latest_payment_for_client(client_id: int):
+    return (
+        Payment.query.filter_by(client_id=client_id)
+        .order_by(Payment.start_date.desc(), Payment.paid_on.desc(), Payment.id.desc())
+        .first()
+    )
+
+
+def send_push_subscription(subscription: PushSubscription, payload: dict):
+    if webpush is None:
+        raise RuntimeError("pywebpush is not installed.")
+    if not push_notifications_configured():
+        raise RuntimeError("Push notifications are not configured.")
+    return webpush(
+        subscription_info={
+            "endpoint": subscription.endpoint,
+            "keys": {
+                "p256dh": subscription.p256dh,
+                "auth": subscription.auth,
+            },
+        },
+        data=json.dumps(payload),
+        vapid_private_key=app.config["PUSH_VAPID_PRIVATE_KEY"],
+        vapid_claims={"sub": app.config["PUSH_VAPID_SUBJECT"]},
+    )
+
+
+def send_due_payment_reminders(*, dry_run: bool = False):
+    today = date.today()
+    stats = {"checked": 0, "eligible": 0, "sent": 0, "skipped": 0, "failed": 0, "inactive": 0}
+    clients = Client.query.filter_by(is_active=True).order_by(Client.id.asc()).all()
+
+    for client in clients:
+        stats["checked"] += 1
+        payment = latest_payment_for_client(client.id)
+        if not payment:
+            stats["skipped"] += 1
+            continue
+
+        due = payment_due_date(payment)
+        days_left = (due - today).days
+        reminder_key = payment_reminder_key(days_left)
+        if not reminder_key:
+            stats["skipped"] += 1
+            continue
+
+        already_sent = PaymentReminderLog.query.filter_by(
+            client_id=client.id,
+            payment_id=payment.id,
+            reminder_key=reminder_key,
+        ).first()
+        if already_sent:
+            stats["skipped"] += 1
+            continue
+
+        subscriptions = PushSubscription.query.filter_by(client_id=client.id, is_active=True).all()
+        if not subscriptions:
+            stats["skipped"] += 1
+            continue
+
+        stats["eligible"] += 1
+        payload = payment_reminder_message(client, payment, days_left)
+        sent_for_client = 0
+
+        for subscription in subscriptions:
+            if dry_run:
+                sent_for_client += 1
+                continue
+            try:
+                send_push_subscription(subscription, payload)
+                sent_for_client += 1
+            except Exception as exc:
+                status_code = getattr(getattr(exc, "response", None), "status_code", None)
+                if status_code in (404, 410):
+                    subscription.is_active = False
+                    stats["inactive"] += 1
+                else:
+                    app.logger.warning("payment reminder push failed subscription=%s error=%s", subscription.id, exc)
+                    stats["failed"] += 1
+
+        if sent_for_client:
+            stats["sent"] += sent_for_client
+            if not dry_run:
+                db.session.add(PaymentReminderLog(
+                    client_id=client.id,
+                    payment_id=payment.id,
+                    reminder_key=reminder_key,
+                    sent_on=today,
+                ))
+
+    if not dry_run:
+        db.session.commit()
+    return stats
+
+
+def send_daily_weight_reminders(*, dry_run: bool = False):
+    today = date.today()
+    reminder_key = "daily_weight"
+    stats = {"checked": 0, "eligible": 0, "sent": 0, "skipped": 0, "failed": 0, "inactive": 0}
+    clients = Client.query.filter_by(is_active=True).order_by(Client.id.asc()).all()
+
+    for client in clients:
+        stats["checked"] += 1
+        already_sent = WeightReminderLog.query.filter_by(
+            client_id=client.id,
+            reminder_key=reminder_key,
+            sent_on=today,
+        ).first()
+        if already_sent:
+            stats["skipped"] += 1
+            continue
+
+        subscriptions = PushSubscription.query.filter_by(client_id=client.id, is_active=True).all()
+        if not subscriptions:
+            stats["skipped"] += 1
+            continue
+
+        stats["eligible"] += 1
+        payload = weight_reminder_message(client)
+        sent_for_client = 0
+
+        for subscription in subscriptions:
+            if dry_run:
+                sent_for_client += 1
+                continue
+            try:
+                send_push_subscription(subscription, payload)
+                sent_for_client += 1
+            except Exception as exc:
+                status_code = getattr(getattr(exc, "response", None), "status_code", None)
+                if status_code in (404, 410):
+                    subscription.is_active = False
+                    stats["inactive"] += 1
+                else:
+                    app.logger.warning("weight reminder push failed subscription=%s error=%s", subscription.id, exc)
+                    stats["failed"] += 1
+
+        if sent_for_client:
+            stats["sent"] += sent_for_client
+            if not dry_run:
+                db.session.add(WeightReminderLog(
+                    client_id=client.id,
+                    reminder_key=reminder_key,
+                    sent_on=today,
+                ))
+
+    if not dry_run:
+        db.session.commit()
+    return stats
+
+
+@app.cli.command("send-payment-reminders")
+@click.option("--dry-run", is_flag=True, help="Show what would be sent without contacting push services.")
+def send_payment_reminders_command(dry_run):
+    """Send payment due push reminders for 7/3/1 days left and overdue."""
+    stats = send_due_payment_reminders(dry_run=dry_run)
+    click.echo(
+        "payment reminders: "
+        f"checked={stats['checked']} eligible={stats['eligible']} sent={stats['sent']} "
+        f"skipped={stats['skipped']} failed={stats['failed']} inactive={stats['inactive']}"
+    )
+
+
+@app.cli.command("send-weight-reminders")
+@click.option("--dry-run", is_flag=True, help="Show what would be sent without contacting push services.")
+def send_weight_reminders_command(dry_run):
+    """Send daily weight logging push reminders."""
+    stats = send_daily_weight_reminders(dry_run=dry_run)
+    click.echo(
+        "weight reminders: "
+        f"checked={stats['checked']} eligible={stats['eligible']} sent={stats['sent']} "
+        f"skipped={stats['skipped']} failed={stats['failed']} inactive={stats['inactive']}"
+    )
 
 
 def compute_sessions(client: Client, sessions_per_week: int):
@@ -2973,12 +3287,13 @@ def index():
 @app.route("/admin/budget")
 @login_required
 def budget_tracker():
-    if not is_admin():
+    user = current_user()
+    if not can_use_budget(user):
         return "Forbidden", 403
 
     requested = parse_iso_date(request.args.get("week"))
     ws = week_start(requested or date.today())
-    view = build_budget_week_view(ws)
+    view = build_budget_week_view(user.id, ws)
 
     return render_template(
         "budget.html",
@@ -2988,7 +3303,9 @@ def budget_tracker():
         next_week=(ws + timedelta(days=7)).isoformat(),
         this_week=week_start(date.today()).isoformat(),
         is_current_week=(ws == week_start(date.today())),
-        all_time_savings=compute_all_time_savings(),
+        all_time_savings=compute_all_time_savings(user.id),
+        is_admin=is_admin(),
+        back_url=(url_for("index") if is_admin() else url_for("client_profile", client_id=user.client_id, tab="info")),
         err=request.args.get("err"),
         msg=request.args.get("msg"),
     )
@@ -2997,7 +3314,8 @@ def budget_tracker():
 @app.route("/admin/budget/set-weekly", methods=["POST"])
 @login_required
 def set_weekly_budget():
-    if not is_admin():
+    user = current_user()
+    if not can_use_budget(user):
         return "Forbidden", 403
 
     ws = week_start(parse_iso_date(request.form.get("week_start")) or date.today())
@@ -3007,9 +3325,9 @@ def set_weekly_budget():
     except ValueError:
         return redirect(url_for("budget_tracker", week=ws.isoformat(), err="Enter a valid weekly budget."))
 
-    week = get_budget_week(ws)
+    week = get_budget_week(user.id, ws)
     if not week:
-        db.session.add(BudgetWeek(week_start=ws, weekly_budget=amount))
+        db.session.add(BudgetWeek(user_id=user.id, week_start=ws, weekly_budget=amount))
     else:
         week.weekly_budget = amount
     db.session.commit()
@@ -3019,7 +3337,8 @@ def set_weekly_budget():
 @app.route("/admin/budget/log-day", methods=["POST"])
 @login_required
 def log_budget_day():
-    if not is_admin():
+    user = current_user()
+    if not can_use_budget(user):
         return "Forbidden", 403
 
     is_ajax = request.headers.get("X-Budget-Ajax") == "1"
@@ -3036,15 +3355,15 @@ def log_budget_day():
             return jsonify({"ok": False, "error": "Enter a valid amount spent."}), 400
         return redirect(url_for("budget_tracker", week=week_start(d).isoformat(), err="Enter a valid amount spent."))
 
-    entry = BudgetDay.query.filter_by(day=d).first()
+    entry = BudgetDay.query.filter_by(user_id=user.id, day=d).first()
     if not entry:
-        db.session.add(BudgetDay(day=d, spent=amount))
+        db.session.add(BudgetDay(user_id=user.id, day=d, spent=amount))
     else:
         entry.spent = amount
     db.session.commit()
 
     if is_ajax:
-        return jsonify(budget_day_ajax_payload(d))
+        return jsonify(budget_day_ajax_payload(user.id, d))
     return redirect(url_for(
         "budget_tracker", week=week_start(d).isoformat(),
         msg=f"Logged {amount} MKD spent on {d.strftime('%b %d')}.",
@@ -3054,20 +3373,21 @@ def log_budget_day():
 @app.route("/admin/budget/clear-day", methods=["POST"])
 @login_required
 def clear_budget_day():
-    if not is_admin():
+    user = current_user()
+    if not can_use_budget(user):
         return "Forbidden", 403
 
     is_ajax = request.headers.get("X-Budget-Ajax") == "1"
 
     d = parse_iso_date(request.form.get("day"))
     if d:
-        entry = BudgetDay.query.filter_by(day=d).first()
+        entry = BudgetDay.query.filter_by(user_id=user.id, day=d).first()
         if entry:
             db.session.delete(entry)
             db.session.commit()
 
     if is_ajax and d:
-        return jsonify(budget_day_ajax_payload(d))
+        return jsonify(budget_day_ajax_payload(user.id, d))
     return redirect(url_for("budget_tracker", week=week_start(d).isoformat() if d else None, msg="Entry cleared."))
 
 
@@ -3411,6 +3731,7 @@ def client_profile(client_id):
         client_last_seen_display=client_last_seen_display,
         client_last_login_display=client_last_login_display,
         must_change_password=must_change_password,
+        budget_access=can_use_budget(viewer),
         milestones=milestones,
     )
 
@@ -3754,6 +4075,29 @@ def update_client_admin(client_id):
 
     db.session.commit()
     return redirect(url_for("client_profile", client_id=client.id, tab="info", msg="Saved"))
+
+
+@app.route("/client/<int:client_id>/budget-access", methods=["POST"])
+@login_required
+def update_client_budget_access(client_id):
+    if not is_admin():
+        return "Forbidden", 403
+
+    client = get_or_404(Client, client_id)
+    user = (
+        User.query
+        .filter_by(client_id=client.id)
+        .filter(User.role != "admin")
+        .order_by(User.id.desc())
+        .first()
+    )
+    if not user:
+        return redirect(url_for("client_profile", client_id=client.id, tab="info", err="Create a client login before enabling budget access."))
+
+    user.budget_access = truthy(request.form.get("enabled", "0"))
+    db.session.commit()
+    status = "enabled" if user.budget_access else "disabled"
+    return redirect(url_for("client_profile", client_id=client.id, tab="info", msg=f"Budget access {status} for {user.username}."))
 
 
 @app.route("/client/<int:client_id>/update-phone", methods=["POST"])
@@ -4983,6 +5327,73 @@ def delete_payment(client_id, payment_id):
     db.session.delete(p)
     db.session.commit()
     return redirect(url_for("client_profile", client_id=client_id, tab="payments"))
+
+
+# =========================
+# Push Notifications
+# =========================
+@app.route("/push/public-key")
+@login_required
+def push_public_key():
+    return jsonify({
+        "enabled": push_notifications_configured(),
+        "publicKey": app.config.get("PUSH_VAPID_PUBLIC_KEY", ""),
+    })
+
+
+@app.route("/push/subscribe", methods=["POST"])
+@login_required
+def push_subscribe():
+    user = current_user()
+    if not user or user.role != "client" or not user.client_id:
+        return jsonify({"ok": False, "error": "Only client accounts can enable payment reminders."}), 403
+    if not push_notifications_configured():
+        return jsonify({"ok": False, "error": "Push notifications are not configured yet."}), 400
+
+    data = request.get_json(silent=True) or {}
+    endpoint = (data.get("endpoint") or "").strip()
+    keys = data.get("keys") or {}
+    p256dh = (keys.get("p256dh") or "").strip()
+    auth = (keys.get("auth") or "").strip()
+    if not endpoint or not p256dh or not auth:
+        return jsonify({"ok": False, "error": "Invalid push subscription."}), 400
+
+    subscription = PushSubscription.query.filter_by(endpoint=endpoint).first()
+    if not subscription:
+        subscription = PushSubscription(endpoint=endpoint, created_at=utc_now())
+        db.session.add(subscription)
+
+    subscription.user_id = user.id
+    subscription.client_id = user.client_id
+    subscription.p256dh = p256dh
+    subscription.auth = auth
+    subscription.user_agent = (request.headers.get("User-Agent") or "")[:300]
+    subscription.is_active = True
+    subscription.last_seen_at = utc_now()
+    db.session.commit()
+
+    return jsonify({"ok": True})
+
+
+@app.route("/push/unsubscribe", methods=["POST"])
+@login_required
+def push_unsubscribe():
+    user = current_user()
+    if not user:
+        return jsonify({"ok": False, "error": "Login required."}), 403
+
+    data = request.get_json(silent=True) or {}
+    endpoint = (data.get("endpoint") or "").strip()
+    if not endpoint:
+        return jsonify({"ok": True})
+
+    subscription = PushSubscription.query.filter_by(endpoint=endpoint, user_id=user.id).first()
+    if subscription:
+        subscription.is_active = False
+        subscription.last_seen_at = utc_now()
+        db.session.commit()
+
+    return jsonify({"ok": True})
 
 
 # =========================

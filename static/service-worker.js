@@ -1,4 +1,4 @@
-const CACHE_NAME = "trainer-app-v51";
+const CACHE_NAME = "trainer-app-v52";
 const APP_SHELL = [
   "/manifest.webmanifest?v=4",
   "/static/images/settings.png?v=2",
@@ -60,5 +60,46 @@ self.addEventListener("fetch", (event) => {
 
   event.respondWith(
     fetch(req).catch(() => caches.match(req))
+  );
+});
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (err) {
+    payload = {};
+  }
+
+  const title = payload.title || "Payment reminder";
+  const options = {
+    body: payload.body || "Your training payment has an update.",
+    icon: payload.icon || "/static/images/barbell.png",
+    badge: payload.badge || "/static/images/barbell.png",
+    tag: payload.tag || "payment-reminder",
+    renotify: true,
+    data: {
+      url: payload.url || "/"
+    }
+  };
+
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = new URL(event.notification.data && event.notification.data.url || "/", self.location.origin).href;
+
+  event.waitUntil(
+    clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ("focus" in client) {
+          client.navigate(targetUrl);
+          return client.focus();
+        }
+      }
+      if (clients.openWindow) return clients.openWindow(targetUrl);
+      return undefined;
+    })
   );
 });

@@ -17,6 +17,8 @@
       <div class="ds-topbar-actions">
         {% if is_admin %}
           {{ ds_button("Dashboard", href=url_for('index'), variant="secondary", size="sm", icon="home", attrs='data-ds-nav') }}
+        {% elif budget_access %}
+          {{ ds_button("Budget", href=url_for('budget_tracker'), variant="secondary", size="sm", attrs='data-ds-nav') }}
         {% endif %}
         <details class="ds-account-menu">
           <summary aria-label="Account settings" title="Account settings">

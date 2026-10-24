@@ -27,6 +27,15 @@ Optional nutrition/OCR variables:
 - `TESSERACT_CMD=/usr/bin/tesseract` (already set in the Docker image, only override if needed)
 - `TESSERACT_LANGS=eng+mkd+sqi+deu` (English, Macedonian, Albanian, German; already set in the Docker image)
 
+Optional push reminders:
+- Run `python -m flask --app app generate-push-keys` once and copy the output into Railway variables:
+  - `PUSH_VAPID_PUBLIC_KEY=<generated public key>`
+  - `PUSH_VAPID_PRIVATE_KEY=<generated private key>`
+  - `PUSH_VAPID_SUBJECT=mailto:<your contact email>`
+- Schedule `python -m flask --app app send-payment-reminders` once per day. It sends current-plan reminders at 7, 3, and 1 day remaining, plus one overdue reminder.
+- Schedule `python -m flask --app app send-weight-reminders` every day at 12:00 PM in your preferred timezone. It sends: "Please log your weight for the day."
+- Clients must log in on their phone, open Payments, and tap **Enable Reminders** on that device. The same device subscription receives both payment and weight reminders.
+
 ## 3) Build/start
 Railway should build from the included `Dockerfile`.
 That image installs:

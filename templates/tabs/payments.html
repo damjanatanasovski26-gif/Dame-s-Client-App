@@ -22,6 +22,19 @@
   </div>
 {% endcall %}
 
+{% if session.get("client_id") == client.id %}
+{% call ds_card(title="Mobile Reminders", eyebrow="Push Notifications") %}
+  <div class="ds-field__hint" style="margin-bottom:var(--ds-space-3);">
+    Get payment notifications at 7, 3, and 1 day remaining, one overdue alert, and a daily 12:00 weight logging reminder.
+  </div>
+  <div style="display:flex; gap:var(--ds-space-3); flex-wrap:wrap; align-items:center;">
+    {{ ds_button("Enable Reminders", icon="bell", size="sm", attrs='id="pushReminderEnable" data-csrf="' ~ csrf_token() ~ '"') }}
+    {{ ds_button("Disable", variant="secondary", size="sm", attrs='id="pushReminderDisable" hidden') }}
+    <span id="pushReminderStatus" class="ds-field__hint"></span>
+  </div>
+{% endcall %}
+{% endif %}
+
 {% call ds_card(title="Payment History") %}
   {% if payments_view %}
     <div class="ds-table-wrap">
@@ -143,6 +156,112 @@
 {% endif %}
 
 <script>
+  (function () {
+    const enableBtn = document.getElementById("pushReminderEnable");
+    const disableBtn = document.getElementById("pushReminderDisable");
+    const statusEl = document.getElementById("pushReminderStatus");
+    if (!enableBtn || !disableBtn || !statusEl) return;
+
+    const csrfToken = enableBtn.dataset.csrf || "";
+
+    function setStatus(message) {
+      statusEl.textContent = message || "";
+    }
+
+    function setEnabledUi(enabled) {
+      enableBtn.hidden = enabled;
+      disableBtn.hidden = !enabled;
+      setStatus(enabled ? "Payment and weight reminders are enabled on this device." : "Reminders are off on this device.");
+    }
+
+    function urlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - base64String.length % 4) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const rawData = window.atob(base64);
+      const outputArray = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; i += 1) outputArray[i] = rawData.charCodeAt(i);
+      return outputArray;
+    }
+
+    async function postJson(url, body) {
+      const resp = await fetch(url, {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken
+        },
+        body: JSON.stringify(body || {})
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.ok === false) throw new Error(data.error || "Request failed.");
+      return data;
+    }
+
+    async function getRegistration() {
+      await navigator.serviceWorker.register("{{ url_for('pwa_service_worker') }}");
+      return navigator.serviceWorker.ready;
+    }
+
+    async function refreshState() {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+        enableBtn.disabled = true;
+        setStatus("Push reminders are not supported on this browser.");
+        return;
+      }
+      const registration = await getRegistration();
+      const subscription = await registration.pushManager.getSubscription();
+      setEnabledUi(Boolean(subscription));
+    }
+
+    enableBtn.addEventListener("click", async function () {
+      try {
+        enableBtn.disabled = true;
+        setStatus("Preparing reminders...");
+        const keyResp = await fetch("{{ url_for('push_public_key') }}", { credentials: "same-origin", cache: "no-store" });
+        const keyData = await keyResp.json();
+        if (!keyData.enabled || !keyData.publicKey) throw new Error("Push reminders are not configured yet.");
+
+        const permission = await Notification.requestPermission();
+        if (permission !== "granted") throw new Error("Notifications were not allowed.");
+
+        const registration = await getRegistration();
+        const subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyData.publicKey)
+        });
+        await postJson("{{ url_for('push_subscribe') }}", subscription.toJSON());
+        setEnabledUi(true);
+      } catch (err) {
+        setStatus(err.message || "Could not enable reminders.");
+      } finally {
+        enableBtn.disabled = false;
+      }
+    });
+
+    disableBtn.addEventListener("click", async function () {
+      try {
+        disableBtn.disabled = true;
+        const registration = await getRegistration();
+        const subscription = await registration.pushManager.getSubscription();
+        if (subscription) {
+          await postJson("{{ url_for('push_unsubscribe') }}", { endpoint: subscription.endpoint });
+          await subscription.unsubscribe();
+        }
+        setEnabledUi(false);
+      } catch (err) {
+        setStatus(err.message || "Could not disable reminders.");
+      } finally {
+        disableBtn.disabled = false;
+      }
+    });
+
+    refreshState().catch(function () {
+      setStatus("Could not check reminder status.");
+    });
+  })();
+
   (function () {
     const startEl = document.getElementById("paymentStartDate");
     const amountEl = document.getElementById("paymentAmount");

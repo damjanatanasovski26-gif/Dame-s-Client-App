@@ -12,3 +12,4 @@ reportlab==4.2.5
 psycopg[binary]==3.2.13
 pytesseract==0.3.13
 openpyxl==3.1.5
+pywebpush==2.5.0

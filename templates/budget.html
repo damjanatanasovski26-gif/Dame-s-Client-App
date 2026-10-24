@@ -6,12 +6,12 @@
 {% block content %}
 <div class="ds-dash-hero">
   <div>
-    <span class="ds-badge ds-badge--accent">Personal &middot; Admin Only</span>
+    <span class="ds-badge ds-badge--accent">Personal Budget</span>
     <h1 class="ds-dash-title">Weekly Budget</h1>
     <p class="ds-field__hint" style="font-size:var(--ds-text-base);">Split your weekly budget across 7 days, log what you spend, and watch leftover money stack up.</p>
   </div>
   <div class="ds-dash-hero-actions">
-    {{ ds_button("Dashboard", href=url_for('index'), variant="secondary", icon="home", attrs='data-ds-nav') }}
+    {{ ds_button(("Dashboard" if is_admin else "Back to Profile"), href=back_url, variant="secondary", icon="home", attrs='data-ds-nav') }}
   </div>
 </div>
 
