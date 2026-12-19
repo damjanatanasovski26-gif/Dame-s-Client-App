@@ -42,7 +42,7 @@
       <div class="ui-hero__cell">
         <span>{{ t("Paid until") }}</span>
         <b class="num">{% if current_status %}{{ short_date(current_status.paid_until) }}{% else %}–{% endif %}</b>
-        <span>{% if current_status %}{{ due_label(current_status.days_left) if current_status.days_left <= 7 else t("{n} days left", n=current_status.days_left) }}{% else %}{{ t("No payment yet") }}{% endif %}</span>
+        <span>{% if current_status and current_status.paused %}{{ t("Paused · {n} days on hold", n=[current_status.days_left, 0]|max) }}{% elif current_status %}{{ due_label(current_status.days_left) if current_status.days_left <= 7 else t("{n} days left", n=current_status.days_left) }}{% else %}{{ t("No payment yet") }}{% endif %}</span>
       </div>
     {% else %}
       <div class="ui-hero__cell">
@@ -67,6 +67,17 @@
     {{ button(t("Request appointment"), variant="secondary", attrs='data-ds-modal-open="addAppointmentSheet"') }}
   {% endif %}
 </div>
+
+{% if current_status and current_status.paused %}
+  <section class="ui-card ui-card--tint ui-nudge">
+    <span class="ui-section__icon" style="background:var(--paper)">{{ icon("pause") }}</span>
+    <div class="ui-row__main">
+      <span class="ui-row__title">{{ t("Membership paused since {date}", date=short_date(current_status.paused_since)) }}</span>
+      <span class="ui-row__sub">{{ t("{n} days are saved and added back when it resumes.", n=[current_status.days_left, 0]|max) }}</span>
+    </div>
+    {% if is_admin %}{{ button(t("Resume"), size="sm", attrs='data-ds-modal-open="resumeSheet"') }}{% endif %}
+  </section>
+{% endif %}
 
 {% if not is_admin and (days_since_weight is none or days_since_weight > 0) %}
   <section class="ui-card ui-card--tint ui-nudge">

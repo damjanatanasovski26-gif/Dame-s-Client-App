@@ -590,6 +590,21 @@ class Payment(db.Model):
     note = db.Column(db.String(200))
 
 
+class MembershipPause(db.Model):
+    """A stretch when a client's membership was on hold.
+
+    While ended_on is empty the membership is paused: days remaining are frozen and reminders
+    stop. Resuming adds the paused days to the current plan's due date (days_added).
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
+    started_on = db.Column(db.Date, nullable=False)
+    ended_on = db.Column(db.Date, nullable=True)
+    days_added = db.Column(db.Integer, nullable=True)
+    note = db.Column(db.String(200))
+    created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+
+
 class BudgetWeek(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
@@ -2949,6 +2964,14 @@ def generate_push_keys_command():
     click.echo("PUSH_VAPID_SUBJECT=mailto:you@example.com")
 
 
+def active_pause(client_id: int):
+    return (
+        MembershipPause.query.filter_by(client_id=client_id, ended_on=None)
+        .order_by(MembershipPause.started_on.desc(), MembershipPause.id.desc())
+        .first()
+    )
+
+
 def get_current_plan(client_id: int):
     """Returns (sessions_per_week, current_status dict or None) based on latest payment."""
     today = local_today()
@@ -2963,9 +2986,13 @@ def get_current_plan(client_id: int):
         return None, None
 
     paid_until = payment_due_date(latest_payment)
-    days_left = (paid_until - today).days
+    pause = active_pause(client_id)
+    # While paused the clock stops: count days left from the day the pause began.
+    days_left = (paid_until - (pause.started_on if pause else today)).days
 
     status = {
+        "paused": pause is not None,
+        "paused_since": pause.started_on if pause else None,
         "amount_paid": latest_payment.amount_paid,
         "start_date": latest_payment.start_date,
         "months": latest_payment.months,
@@ -3059,7 +3086,7 @@ def send_due_payment_reminders(*, dry_run: bool = False):
     for client in clients:
         stats["checked"] += 1
         payment = latest_payment_for_client(client.id)
-        if not payment:
+        if not payment or active_pause(client.id):
             stats["skipped"] += 1
             continue
 
@@ -3419,7 +3446,7 @@ def index():
             continue
         week_used += used
         week_allowed += allowed
-        if status and status["days_left"] <= 7:
+        if status and status["days_left"] <= 7 and not status["paused"]:
             payment_alerts.append({
                 "client": c,
                 "tone": "overdue" if status["days_left"] < 0 else "due-soon",
@@ -3494,7 +3521,7 @@ def budget_tracker():
         today = local_today()
         for c in Client.query.filter_by(is_active=True).order_by(Client.name.asc()).all():
             _spw, status = get_current_plan(c.id)
-            if status and status["days_left"] <= 30:
+            if status and status["days_left"] <= 30 and not status["paused"]:
                 coming_due.append({"client": c, "status": status})
         coming_due.sort(key=lambda row: row["status"]["days_left"])
         month_payments = Payment.query.filter(Payment.paid_on >= datetime(today.year, today.month, 1)).all()
@@ -3900,6 +3927,7 @@ def client_profile(client_id):
         days_since_weight=days_since_weight,
         active_goals=[g for g in goals if g.status == "active"],
         push_configured=push_notifications_configured(),
+        pauses=MembershipPause.query.filter_by(client_id=client.id).order_by(MembershipPause.started_on.desc()).all(),
         today=local_today(),
         page_class="nutrition-shell" if tab == "nutrition" else ("strength-shell" if tab == "strength" else ""),
         err=err,
@@ -4294,7 +4322,7 @@ def delete_client_data(client: Client):
         or_(FoodLogEntry.client_id == cid, FoodLogEntry.food_id.in_(own_food_ids))
     ).delete(synchronize_session=False)
     for model in (FoodItem, StrengthLogEntry, Measurement, SessionLog, ClientNote,
-                  Appointment, ProgressPhoto, ClientGoal, Payment):
+                  Appointment, ProgressPhoto, ClientGoal, Payment, MembershipPause):
         model.query.filter_by(client_id=cid).delete(synchronize_session=False)
     if user_ids:
         BudgetDay.query.filter(BudgetDay.user_id.in_(user_ids)).delete(synchronize_session=False)
@@ -5585,6 +5613,63 @@ def delete_payment(client_id, payment_id):
     db.session.delete(p)
     db.session.commit()
     return redirect(url_for("client_profile", client_id=client_id, tab="payments"))
+
+
+@app.route("/client/<int:client_id>/membership/pause", methods=["POST"])
+@login_required
+def pause_membership(client_id):
+    if not is_admin():
+        return "Forbidden", 403
+    client = get_or_404(Client, client_id)
+    back = request.form.get("return_to") == "overview"
+    tab = None if back else "payments"
+
+    if not latest_payment_for_client(client.id):
+        return redirect(url_for("client_profile", client_id=client.id, tab=tab, err="Add a payment before pausing the membership."))
+    if active_pause(client.id):
+        return redirect(url_for("client_profile", client_id=client.id, tab=tab, err="The membership is already paused."))
+
+    start = parse_iso_date(request.form.get("started_on")) or local_today()
+    if start > local_today():
+        return redirect(url_for("client_profile", client_id=client.id, tab=tab, err="A pause can't start in the future."))
+    db.session.add(MembershipPause(
+        client_id=client.id,
+        started_on=start,
+        note=(request.form.get("note") or "").strip()[:200] or None,
+    ))
+    db.session.commit()
+    return redirect(url_for("client_profile", client_id=client.id, tab=tab, msg="Membership paused."))
+
+
+@app.route("/client/<int:client_id>/membership/resume", methods=["POST"])
+@login_required
+def resume_membership(client_id):
+    if not is_admin():
+        return "Forbidden", 403
+    client = get_or_404(Client, client_id)
+    back = request.form.get("return_to") == "overview"
+    tab = None if back else "payments"
+
+    pause = active_pause(client.id)
+    if not pause:
+        return redirect(url_for("client_profile", client_id=client.id, tab=tab, err="The membership isn't paused."))
+    end = parse_iso_date(request.form.get("ended_on")) or local_today()
+    if end < pause.started_on:
+        return redirect(url_for("client_profile", client_id=client.id, tab=tab, err="The resume date is before the pause started."))
+    if end > local_today():
+        return redirect(url_for("client_profile", client_id=client.id, tab=tab, err="The resume date can't be in the future."))
+
+    days = (end - pause.started_on).days
+    payment = latest_payment_for_client(client.id)
+    if payment and days > 0:
+        payment.due_date_override = payment_due_date(payment) + timedelta(days=days)
+    pause.ended_on = end
+    pause.days_added = days
+    db.session.commit()
+
+    msg = t("Membership resumed. {n} days added, now paid until {date}.", n=days,
+            date=short_date(payment_due_date(payment)) + f" {payment_due_date(payment).year}") if payment else t("Membership resumed.")
+    return redirect(url_for("client_profile", client_id=client.id, tab=tab, msg=msg))
 
 
 # =========================

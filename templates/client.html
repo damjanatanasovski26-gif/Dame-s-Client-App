@@ -22,6 +22,11 @@
         <button type="button" class="ui-menu__item" data-ds-modal-open="editClientSheet">{{ icon("edit") }}{{ t("Edit details") }}</button>
         <a class="ui-menu__item" href="{{ url_for('client_profile', client_id=client.id, tab='info') }}#login" data-ds-nav>{{ icon("lock") }}{{ t("Login and access") }}</a>
         {% if client.phone %}<a class="ui-menu__item" href="tel:{{ client.phone }}">{{ icon("phone") }}{{ t("Call {phone}", phone=client.phone) }}</a>{% endif %}
+        {% if current_status and current_status.paused %}
+          <button type="button" class="ui-menu__item" data-ds-modal-open="resumeSheet">{{ icon("play") }}{{ t("Resume membership") }}</button>
+        {% elif current_status %}
+          <button type="button" class="ui-menu__item" data-ds-modal-open="pauseSheet">{{ icon("pause") }}{{ t("Pause membership") }}</button>
+        {% endif %}
         <div class="ui-menu__sep"></div>
         <form action="{{ url_for('update_client_status', client_id=client.id) }}" method="POST">
           {{ csrf() }}<input type="hidden" name="action" value="{{ 'hide' if client.is_active else 'show' }}">

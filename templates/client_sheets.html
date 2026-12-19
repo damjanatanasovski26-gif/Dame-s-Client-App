@@ -124,6 +124,55 @@
     </form>
   {% endcall %}
 
+  {% if current_status and not current_status.paused %}
+    {% call sheet("pauseSheet", t("Pause membership"), t("Days remaining stop counting and reminders stop. When you resume, the paused days are added to the due date.")) %}
+      <form class="ui-form" action="{{ url_for('pause_membership', client_id=client.id) }}" method="POST">
+        {{ csrf() }}{{ rt }}
+        {{ field("started_on", t("Paused from"), type="date", id="pauseStart", value=today.isoformat(), required=True, attrs='max="' ~ today.isoformat() ~ '"') }}
+        {{ field("note", t("Reason"), id="pauseNote", placeholder=t("e.g. Injury, holiday"), hint=t("Optional"), attrs='maxlength="200"') }}
+        <p class="ui-field__hint">{{ t("{n} days left on the plan will be kept.", n=[current_status.days_left, 0]|max) }}</p>
+        {{ button(t("Pause membership"), type="submit", block=True) }}
+      </form>
+    {% endcall %}
+  {% endif %}
+
+  {% if current_status and current_status.paused %}
+    {% call sheet("resumeSheet", t("Resume membership")) %}
+      <form class="ui-form" action="{{ url_for('resume_membership', client_id=client.id) }}" method="POST" id="resumeForm"
+            data-paused-since="{{ current_status.paused_since.isoformat() }}" data-due="{{ current_status.paid_until.isoformat() }}">
+        {{ csrf() }}{{ rt }}
+        <p class="ui-sheet__text">{{ t("Paused since {date}.", date=short_date(current_status.paused_since) ~ " " ~ current_status.paused_since.year) }}</p>
+        {{ field("ended_on", t("Resume from"), type="date", id="resumeDate", value=today.isoformat(), required=True, attrs='min="' ~ current_status.paused_since.isoformat() ~ '" max="' ~ today.isoformat() ~ '"') }}
+        <div class="ui-pay-total">
+          <span class="ui-label" id="resumeDays"></span>
+          <span class="num" id="resumeDue"></span>
+        </div>
+        {{ button(t("Resume membership"), type="submit", block=True) }}
+      </form>
+    {% endcall %}
+    <script>
+      (function () {
+        const form = document.getElementById("resumeForm");
+        if (!form) return;
+        const input = document.getElementById("resumeDate");
+        const since = new Date(form.dataset.pausedSince + "T12:00:00");
+        const due = new Date(form.dataset.due + "T12:00:00");
+        const months = {{ [month_name(1)[:3], month_name(2)[:3], month_name(3)[:3], month_name(4)[:3], month_name(5)[:3], month_name(6)[:3], month_name(7)[:3], month_name(8)[:3], month_name(9)[:3], month_name(10)[:3], month_name(11)[:3], month_name(12)[:3]]|tojson }};
+        const T = {{ {"days": t("{n} days added"), "until": t("New due date")}|tojson }};
+        function update() {
+          const end = input.value ? new Date(input.value + "T12:00:00") : null;
+          const days = end ? Math.max(0, Math.round((end - since) / 86400000)) : 0;
+          const d = new Date(due.getTime() + days * 86400000);
+          document.getElementById("resumeDays").textContent = T.days.replace("{n}", days);
+          document.getElementById("resumeDue").textContent = d.getDate() + " " + months[d.getMonth()] + " " + d.getFullYear();
+        }
+        input.addEventListener("input", update);
+        input.addEventListener("change", update);
+        update();
+      })();
+    </script>
+  {% endif %}
+
   {% if current_status %}
     {% call sheet("adjustDueSheet", t("Change due date")) %}
       <form class="ui-form" action="{{ url_for('adjust_current_payment_due', client_id=client.id) }}" method="POST">

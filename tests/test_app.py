@@ -1,7 +1,7 @@
 import os
 import tempfile
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from io import BytesIO
 from unittest.mock import Mock, patch
 
@@ -18,7 +18,7 @@ os.close(_fd)
 os.environ["TRAINER_DATABASE_URI"] = f"sqlite:///{TEST_DB_PATH}"
 os.environ.pop("DATABASE_URL", None)
 
-from app import app, db, BudgetDay, BudgetWeek, Client, ClientGoal, ClientNote, FoodItem, FoodLogEntry, Measurement, Payment, PaymentReminderLog, PushSubscription, SessionLog, StrengthLogEntry, User, WeightReminderLog, import_capnutra_foods, seed_admin, is_probable_nutrition_label, parse_capnutra_food_rows, parse_capnutra_total_pages, parse_label_text, scan_label_file_text, seed_reference_foods
+from app import app, db, add_months, get_current_plan, local_today, payment_due_date, send_due_payment_reminders, MembershipPause, BudgetDay, BudgetWeek, Client, ClientGoal, ClientNote, FoodItem, FoodLogEntry, Measurement, Payment, PaymentReminderLog, PushSubscription, SessionLog, StrengthLogEntry, User, WeightReminderLog, import_capnutra_foods, seed_admin, is_probable_nutrition_label, parse_capnutra_food_rows, parse_capnutra_total_pages, parse_label_text, scan_label_file_text, seed_reference_foods
 
 
 @event.listens_for(Engine, "connect")
@@ -1072,6 +1072,66 @@ class TrainerAppTests(unittest.TestCase):
                 seed_admin()
                 admin = User.query.filter_by(role="admin").one()
                 self.assertFalse(check_password_hash(admin.password_hash, "admin123"))
+
+    def _paused_client_with_plan(self, start, paused_on):
+        client_id = self._create_client(name="Paula")
+        self._create_user("admin", "admin123", role="admin")
+        with app.app_context():
+            db.session.add(Payment(client_id=client_id, start_date=start, months=1, amount_paid=5000))
+            db.session.commit()
+        self._login("admin", "admin123")
+        resp = self.client.post(f"/client/{client_id}/membership/pause", data={"started_on": paused_on.isoformat()})
+        self.assertEqual(resp.status_code, 302)
+        return client_id
+
+    def test_resume_adds_paused_days_to_due_date(self):
+        today = local_today()
+        start = today - timedelta(days=20)
+        client_id = self._paused_client_with_plan(start, today - timedelta(days=10))
+        with app.app_context():
+            _spw, status = get_current_plan(client_id)
+            self.assertTrue(status["paused"])
+            original_due = payment_due_date(Payment.query.filter_by(client_id=client_id).one())
+            # Frozen at the pause date, not counting down while paused.
+            self.assertEqual(status["days_left"], (original_due - (today - timedelta(days=10))).days)
+
+        resp = self.client.post(f"/client/{client_id}/membership/resume", data={"ended_on": today.isoformat()}, follow_redirects=True)
+        self.assertIn(b"10 days added", resp.data)
+        with app.app_context():
+            payment = Payment.query.filter_by(client_id=client_id).one()
+            self.assertEqual(payment_due_date(payment), original_due + timedelta(days=10))
+            pause = MembershipPause.query.filter_by(client_id=client_id).one()
+            self.assertEqual(pause.days_added, 10)
+            _spw, status = get_current_plan(client_id)
+            self.assertFalse(status["paused"])
+
+    def test_cannot_pause_twice_or_without_payment(self):
+        client_id = self._paused_client_with_plan(local_today(), local_today())
+        resp = self.client.post(f"/client/{client_id}/membership/pause", data={}, follow_redirects=True)
+        self.assertIn(b"already paused", resp.data)
+
+        other_id = self._create_client(name="No Plan")
+        resp = self.client.post(f"/client/{other_id}/membership/pause", data={}, follow_redirects=True)
+        self.assertIn(b"Add a payment before pausing", resp.data)
+        with app.app_context():
+            self.assertEqual(MembershipPause.query.count(), 1)
+
+    def test_paused_client_gets_no_payment_reminders(self):
+        today = local_today()
+        # A plan due in 3 days would normally trigger the 3-day reminder.
+        client_id = self._paused_client_with_plan(add_months(today, -1) + timedelta(days=3), today)
+        with app.app_context():
+            user_id = User.query.filter_by(role="admin").one().id
+            db.session.add(PushSubscription(user_id=user_id, client_id=client_id, endpoint="https://push/p", p256dh="k", auth="a"))
+            db.session.commit()
+            stats = send_due_payment_reminders(dry_run=True)
+            self.assertEqual(stats["eligible"], 0)
+
+    def test_client_cannot_pause_membership(self):
+        client_id = self._create_client(name="Self")
+        self._create_user("self_user", "pass123", client_id=client_id)
+        self._login("self_user", "pass123")
+        self.assertEqual(self.client.post(f"/client/{client_id}/membership/pause", data={}).status_code, 403)
 
     def test_seed_food_prune_keeps_foods_that_were_logged(self):
         client_id = self._create_client(name="Logger")
