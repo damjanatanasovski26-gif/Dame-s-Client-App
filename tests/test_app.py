@@ -1162,6 +1162,23 @@ class TrainerAppTests(unittest.TestCase):
         self.assertFalse(polled["messages"][-1]["mine"])
         self.assertTrue(polled["seen_id"] > 0)  # the client read the coach's first message
 
+    def test_unread_count_and_push_report(self):
+        client_id = self._create_client(name="Badge")
+        self._create_user("admin", "admin123", role="admin")
+        self._create_user("badge_user", "pass123", client_id=client_id)
+        ajax = {"X-Requested-With": "XMLHttpRequest"}
+
+        self._login("admin", "admin123")
+        sent = self.client.post(f"/messages/{client_id}/send", data={"body": "Ping"}, headers=ajax).get_json()
+        # Tests have no VAPID keys, so the coach is told notifications aren't set up.
+        self.assertEqual(sent["push"], {"configured": False, "devices": 0, "sent": 0, "error": None})
+        self.client.get("/logout")
+
+        self._login("badge_user", "pass123")
+        self.assertEqual(self.client.get("/messages/unread").get_json()["unread"], 1)
+        self.client.get(f"/messages/{client_id}")
+        self.assertEqual(self.client.get("/messages/unread").get_json()["unread"], 0)
+
     def test_client_cannot_read_another_clients_messages(self):
         mine = self._create_client(name="Mine")
         other = self._create_client(name="Other")

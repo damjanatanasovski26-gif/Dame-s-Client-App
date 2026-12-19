@@ -122,7 +122,13 @@
     const seenEl = document.getElementById("threadSeen");
     const form = document.getElementById("composer");
     const input = document.getElementById("composerInput");
-    const T = {{ {"failed": t("Couldn't send. Check your connection and try again.")}|tojson }};
+    const T = {{ {
+      "failed": t("Couldn't send. Check your connection and try again."),
+      "pushed": t("Notification sent to their phone."),
+      "no_devices": t("Delivered in the app. They haven't turned on notifications on their phone yet."),
+      "not_configured": t("Delivered in the app. Phone notifications aren't set up on the server."),
+      "push_error": t("Delivered in the app, but their phone's notification service refused it: {reason}"),
+    }|tojson }};
     let lastId = Number(thread.dataset.lastId) || 0;
     let seenId = Number(thread.dataset.seenId) || 0;
     let sending = false;
@@ -186,6 +192,23 @@
         .catch(function () {});
     }
 
+    function note(text, bad) {
+      const el = document.createElement("p");
+      el.className = "ui-thread__note" + (bad ? " ui-thread__note--bad" : "");
+      el.textContent = text;
+      list.insertBefore(el, seenEl);
+      toBottom();
+      window.setTimeout(function () { el.remove(); }, bad ? 12000 : 3500);
+    }
+
+    function reportPush(push) {
+      if (!push) return;  // clients' messages don't push
+      if (!push.configured) note(T.not_configured, true);
+      else if (!push.devices) note(T.no_devices, false);
+      else if (push.error && !push.sent) note(T.push_error.replace("{reason}", push.error), true);
+      else note(T.pushed, false);
+    }
+
     function grow() {
       input.style.height = "auto";
       input.style.height = Math.min(input.scrollHeight, 132) + "px";
@@ -202,19 +225,13 @@
         .then(function (res) {
           if (!res.ok || !res.d.ok) throw new Error(res.d.error || T.failed);
           append(res.d.message);
+          reportPush(res.d.push);
           input.value = "";
           grow();
           updateSeen();
           toBottom();
         })
-        .catch(function (err) {
-          const note = document.createElement("p");
-          note.className = "ui-thread__note ui-thread__note--bad";
-          note.textContent = err.message || T.failed;
-          list.insertBefore(note, seenEl);
-          toBottom();
-          window.setTimeout(function () { note.remove(); }, 5000);
-        })
+        .catch(function (err) { note(err.message || T.failed, true); })
         .finally(function () { sending = false; input.focus(); });
     });
 
@@ -227,7 +244,16 @@
 
     updateSeen();
     toBottom();
-    window.__chatPoll = window.setInterval(poll, 4000);
+    window.__chatPoll = window.setInterval(poll, 3000);
+    // Phones pause timers while the app is in the background; catch up the moment it's back.
+    if (!window.__chatWakeBound) {
+      window.__chatWakeBound = true;
+      const wake = function () { if (!document.hidden && window.__chatPollNow) window.__chatPollNow(); };
+      document.addEventListener("visibilitychange", wake);
+      window.addEventListener("focus", wake);
+      window.addEventListener("pageshow", wake);
+    }
+    window.__chatPollNow = poll;
   })();
 </script>
 {% endblock %}

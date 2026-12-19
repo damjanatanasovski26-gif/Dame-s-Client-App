@@ -50,13 +50,13 @@
         <div class="ui-nav__inner">
         {% if viewer_is_admin %}
           <a href="{{ url_for('index') }}" data-ds-nav class="{{ 'is-active' if active == 'home' }}"><span class="ui-nav__icon">{{ icon("home") }}</span>{{ t("Home") }}</a>
-          <a href="{{ url_for('messages_inbox') }}" data-ds-nav class="{{ 'is-active' if active == 'chats' }}"><span class="ui-nav__icon">{{ icon("chat") }}{% if unread_messages %}<b class="ui-nav__badge">{{ unread_messages if unread_messages < 100 else "99+" }}</b>{% endif %}</span>{{ t("Chats") }}</a>
+          <a href="{{ url_for('messages_inbox') }}" data-ds-nav data-chat-nav class="{{ 'is-active' if active == 'chats' }}"><span class="ui-nav__icon">{{ icon("chat") }}{% if unread_messages %}<b class="ui-nav__badge">{{ unread_messages if unread_messages < 100 else "99+" }}</b>{% endif %}</span>{{ t("Chats") }}</a>
           <a href="{{ url_for('budget_tracker') }}" data-ds-nav class="{{ 'is-active' if active == 'money' }}"><span class="ui-nav__icon">{{ icon("wallet") }}</span>{{ t("Money") }}</a>
           <a href="{{ url_for('settings_page') }}" data-ds-nav class="{{ 'is-active' if active == 'settings' }}"><span class="ui-nav__icon">{{ icon("settings") }}</span>{{ t("Settings") }}</a>
         {% elif viewer_client_id %}
           <a href="{{ url_for('client_profile', client_id=viewer_client_id) }}" data-ds-nav class="{{ 'is-active' if active == 'today' }}"><span class="ui-nav__icon">{{ icon("home") }}</span>{{ t("Today") }}</a>
           <a href="{{ url_for('client_profile', client_id=viewer_client_id, tab='stats') }}" data-ds-nav class="{{ 'is-active' if active == 'progress' }}"><span class="ui-nav__icon">{{ icon("trend") }}</span>{{ t("Progress") }}</a>
-          <a href="{{ url_for('message_thread', client_id=viewer_client_id) }}" data-ds-nav class="{{ 'is-active' if active == 'chat' }}"><span class="ui-nav__icon">{{ icon("chat") }}{% if unread_messages %}<b class="ui-nav__badge">{{ unread_messages if unread_messages < 100 else "99+" }}</b>{% endif %}</span>{{ t("Chat") }}</a>
+          <a href="{{ url_for('message_thread', client_id=viewer_client_id) }}" data-ds-nav data-chat-nav class="{{ 'is-active' if active == 'chat' }}"><span class="ui-nav__icon">{{ icon("chat") }}{% if unread_messages %}<b class="ui-nav__badge">{{ unread_messages if unread_messages < 100 else "99+" }}</b>{% endif %}</span>{{ t("Chat") }}</a>
           <a href="{{ url_for('client_profile', client_id=viewer_client_id, tab='me') }}" data-ds-nav class="{{ 'is-active' if active == 'me' }}"><span class="ui-nav__icon">{{ icon("user") }}</span>{{ t("Me") }}</a>
         {% endif %}
         </div>
@@ -143,6 +143,32 @@
           render(resolved.toggle, resolved.input);
         });
       }
+    })();
+
+    (function () {
+      // Keep the Chats badge current on every page: every 20 s and whenever the app comes back to the front.
+      const url = {{ url_for('unread_message_count')|tojson if (viewer_is_admin or viewer_client_id) else 'null' }};
+      if (!url) return;
+      function refresh() {
+        if (document.hidden) return;
+        const link = document.querySelector("[data-chat-nav]");
+        if (!link) return;
+        fetch(url, { credentials: "same-origin", cache: "no-store", headers: { "X-Requested-With": "XMLHttpRequest" } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (!data || !data.ok) return;
+            const holder = link.querySelector(".ui-nav__icon");
+            let badge = holder.querySelector(".ui-nav__badge");
+            if (!data.unread) { if (badge) badge.remove(); return; }
+            if (!badge) { badge = document.createElement("b"); badge.className = "ui-nav__badge"; holder.appendChild(badge); }
+            badge.textContent = data.unread < 100 ? String(data.unread) : "99+";
+          })
+          .catch(function () {});
+      }
+      window.setInterval(refresh, 20000);
+      document.addEventListener("visibilitychange", refresh);
+      window.addEventListener("focus", refresh);
+      window.addEventListener("ds:content-updated", refresh);
     })();
 
     (function () {

@@ -536,6 +536,10 @@ MK = {
     "Ask your coach anything here.": "Прашајте го тренерот што сакате тука.",
     "Couldn't send. Check your connection and try again.": "Не е испратено. Проверете ја врската и обидете се повторно.",
     "Write a message first.": "Прво напишете порака.",
+    "Notification sent to their phone.": "Известувањето е испратено на нивниот телефон.",
+    "Delivered in the app. They haven't turned on notifications on their phone yet.": "Пораката е во апликацијата. Сè уште немаат вклучено известувања на телефонот.",
+    "Delivered in the app. Phone notifications aren't set up on the server.": "Пораката е во апликацијата. Известувањата не се поставени на серверот.",
+    "Delivered in the app, but their phone's notification service refused it: {reason}": "Пораката е во апликацијата, но сервисот за известувања ја одби: {reason}",
     "Messages can be up to {n} characters.": "Пораките можат да имаат најмногу {n} знаци.",
 
     # Activity

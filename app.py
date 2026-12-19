@@ -5835,8 +5835,10 @@ def build_inbox():
 
 
 def notify_client_of_message(client: Client, body: str):
-    if not push_notifications_configured():
-        return
+    """Push the message to the client's phones. Returns what happened so the coach can see it."""
+    result = {"configured": push_notifications_configured(), "devices": 0, "sent": 0, "error": None}
+    if not result["configured"]:
+        return result
     payload = {
         "title": app.config["COACH_NAME"] or app.config["APP_NAME"],
         "body": body if len(body) <= 140 else body[:137] + "...",
@@ -5846,18 +5848,26 @@ def notify_client_of_message(client: Client, body: str):
         "tag": f"message-{client.id}",
     }
     changed = False
-    for subscription in PushSubscription.query.filter_by(client_id=client.id, is_active=True).all():
+    subscriptions = PushSubscription.query.filter_by(client_id=client.id, is_active=True).all()
+    result["devices"] = len(subscriptions)
+    for subscription in subscriptions:
         try:
             send_push_subscription(subscription, payload)
+            result["sent"] += 1
         except Exception as exc:
-            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            response = getattr(exc, "response", None)
+            status_code = getattr(response, "status_code", None)
             if status_code in (404, 410):
+                # The phone dropped this subscription (app removed or permission revoked).
                 subscription.is_active = False
                 changed = True
-            else:
-                app.logger.warning("message push failed subscription=%s error=%s", subscription.id, exc)
+            reason = (getattr(response, "text", "") or "").strip()[:160]
+            result["error"] = f"{status_code or ''} {reason}".strip() or str(exc)[:160]
+            app.logger.warning("message push failed subscription=%s status=%s body=%s error=%s",
+                               subscription.id, status_code, reason, exc)
     if changed:
         db.session.commit()
+    return result
 
 
 @app.route("/messages")
@@ -5914,11 +5924,20 @@ def send_message(client_id):
     message = Message(client_id=client.id, sender_role=viewer_role(), body=body)
     db.session.add(message)
     db.session.commit()
-    if is_admin():
-        notify_client_of_message(client, body)
+    push = notify_client_of_message(client, body) if is_admin() else None
     if wants_json:
-        return jsonify({"ok": True, "message": serialize_message(message)})
+        return jsonify({"ok": True, "message": serialize_message(message), "push": push})
     return redirect(url_for("message_thread", client_id=client.id))
+
+
+@app.route("/messages/unread")
+@login_required
+def unread_message_count():
+    if is_admin():
+        count = Message.query.filter_by(sender_role="client", read_at=None).count()
+    else:
+        count = Message.query.filter_by(client_id=current_client_id(), sender_role="admin", read_at=None).count()
+    return jsonify({"ok": True, "unread": count})
 
 
 @app.route("/messages/<int:client_id>/poll")
