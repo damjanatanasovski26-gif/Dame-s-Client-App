@@ -15,7 +15,8 @@
 {% block content %}
 {% if is_admin %}
   {# Coach: the client's name is the one title on every one of their pages; the row below switches section. #}
-  {% call top(client.name, back_href=url_for('index'), eyebrow=client.plan or None) %}
+  {% call top(client.name, back_href=url_for('index'), eyebrow=client_activity) %}
+    <a class="ui-iconbtn" href="{{ url_for('message_thread', client_id=client.id) }}" data-ds-nav aria-label="{{ t('Message {name}', name=first_name) }}">{{ icon("chat") }}</a>
     <details class="ui-menu">
       <summary class="ui-iconbtn" aria-label="{{ t('More') }}">{{ icon("more") }}</summary>
       <div class="ui-menu__panel">

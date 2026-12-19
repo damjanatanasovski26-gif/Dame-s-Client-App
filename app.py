@@ -202,6 +202,57 @@ def log_security_event(action: str, details: str = ""):
     app.logger.info("[security] action=%s user_id=%s role=%s ip=%s details=%s", action, user, role, request.remote_addr, details)
 
 
+ONLINE_WINDOW_SECONDS = 300
+
+
+def to_local(dt: datetime | None):
+    """Naive UTC timestamp from the DB -> naive local time for display."""
+    if not dt:
+        return None
+    return dt.replace(tzinfo=timezone.utc).astimezone(APP_TZ).replace(tzinfo=None)
+
+
+def is_online(user) -> bool:
+    if not user or not user.last_seen_at or user.role == "disabled":
+        return False
+    return (utc_now() - user.last_seen_at).total_seconds() <= ONLINE_WINDOW_SECONDS
+
+
+def activity_label(user):
+    """'Active now', 'Active 12 min ago', 'Active 3h ago', 'Active yesterday', ..."""
+    if not user:
+        return t("No login yet")
+    if user.role == "disabled":
+        return t("Login deactivated")
+    if not user.last_seen_at:
+        return t("Never logged in")
+    seconds = max((utc_now() - user.last_seen_at).total_seconds(), 0)
+    if seconds <= ONLINE_WINDOW_SECONDS:
+        return t("Active now")
+    if seconds < 3600:
+        return t("Active {n} min ago", n=int(seconds // 60))
+    if seconds < 86400:
+        return t("Active {n}h ago", n=int(seconds // 3600))
+    days = (local_today() - to_local(user.last_seen_at).date()).days
+    if days <= 1:
+        return t("Active yesterday")
+    if days < 7:
+        return t("Active {n} days ago", n=days)
+    seen = to_local(user.last_seen_at)
+    return t("Active {date}", date=f"{seen.day} {month_name(seen.month)[:3]}")
+
+
+def client_login_map(client_ids=None):
+    """client_id -> its (non-admin) login, newest first if there are several."""
+    query = User.query.filter(User.client_id.isnot(None), User.role != "admin")
+    if client_ids is not None:
+        query = query.filter(User.client_id.in_(list(client_ids)))
+    logins = {}
+    for user in query.order_by(User.id.asc()).all():
+        logins[user.client_id] = user
+    return logins
+
+
 def humanize_last_seen(ts: datetime | None):
     if not ts:
         return "-"
@@ -303,11 +354,18 @@ app.jinja_env.globals.update(
 
 @app.context_processor
 def inject_ui_helpers():
+    unread = 0
+    role = session.get("role")
+    if role == "admin":
+        unread = Message.query.filter_by(sender_role="client", read_at=None).count()
+    elif role == "client" and session.get("client_id"):
+        unread = Message.query.filter_by(client_id=session["client_id"], sender_role="admin", read_at=None).count()
     return {
         "lang": current_lang(),
         "app_name": app.config["APP_NAME"],
-        "viewer_is_admin": session.get("role") == "admin",
+        "viewer_is_admin": role == "admin",
         "viewer_client_id": session.get("client_id"),
+        "unread_messages": unread,
     }
 
 
@@ -603,6 +661,16 @@ class MembershipPause(db.Model):
     days_added = db.Column(db.Integer, nullable=True)
     note = db.Column(db.String(200))
     created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+
+
+class Message(db.Model):
+    """One chat message between the coach and a client. Each client has a single thread."""
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
+    sender_role = db.Column(db.String(20), nullable=False)  # "admin" or "client"
+    body = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, default=utc_now, nullable=False, index=True)
+    read_at = db.Column(db.DateTime, nullable=True)  # when the other side opened it
 
 
 class BudgetWeek(db.Model):
@@ -3454,6 +3522,9 @@ def index():
                 "days_left": status["days_left"],
             })
     payment_alerts.sort(key=lambda x: x["days_left"])
+    logins = client_login_map([row["client"].id for row in client_rows])
+    for row in client_rows:
+        row["online"] = is_online(logins.get(row["client"].id))
 
     appointment_requests = (
         db.session.query(Appointment, Client)
@@ -3927,6 +3998,8 @@ def client_profile(client_id):
         days_since_weight=days_since_weight,
         active_goals=[g for g in goals if g.status == "active"],
         push_configured=push_notifications_configured(),
+        client_activity=activity_label(client_user),
+        client_last_login_local=to_local(client_user.last_login_at) if client_user else None,
         pauses=MembershipPause.query.filter_by(client_id=client.id).order_by(MembershipPause.started_on.desc()).all(),
         today=local_today(),
         page_class="nutrition-shell" if tab == "nutrition" else ("strength-shell" if tab == "strength" else ""),
@@ -4322,7 +4395,7 @@ def delete_client_data(client: Client):
         or_(FoodLogEntry.client_id == cid, FoodLogEntry.food_id.in_(own_food_ids))
     ).delete(synchronize_session=False)
     for model in (FoodItem, StrengthLogEntry, Measurement, SessionLog, ClientNote,
-                  Appointment, ProgressPhoto, ClientGoal, Payment, MembershipPause):
+                  Appointment, ProgressPhoto, ClientGoal, Payment, MembershipPause, Message):
         model.query.filter_by(client_id=cid).delete(synchronize_session=False)
     if user_ids:
         BudgetDay.query.filter(BudgetDay.user_id.in_(user_ids)).delete(synchronize_session=False)
@@ -5670,6 +5743,201 @@ def resume_membership(client_id):
     msg = t("Membership resumed. {n} days added, now paid until {date}.", n=days,
             date=short_date(payment_due_date(payment)) + f" {payment_due_date(payment).year}") if payment else t("Membership resumed.")
     return redirect(url_for("client_profile", client_id=client.id, tab=tab, msg=msg))
+
+
+# =========================
+# Messages
+# =========================
+MESSAGE_MAX_CHARS = 2000
+MESSAGE_PAGE_SIZE = 200
+
+
+def can_open_thread(client_id: int) -> bool:
+    return is_admin() or current_client_id() == client_id
+
+
+def viewer_role():
+    return "admin" if is_admin() else "client"
+
+
+def message_day_label(day: date):
+    today = local_today()
+    if day == today:
+        return t("Today")
+    if day == today - timedelta(days=1):
+        return t("Yesterday")
+    if (today - day).days < 7:
+        return weekday_name(day)
+    return f"{day.day} {month_name(day.month)[:3]}" + (f" {day.year}" if day.year != today.year else "")
+
+
+def serialize_message(m: Message):
+    local = to_local(m.created_at)
+    return {
+        "id": m.id,
+        "mine": m.sender_role == viewer_role(),
+        "body": m.body,
+        "time": local.strftime("%H:%M"),
+        "day": local.date().isoformat(),
+        "day_label": message_day_label(local.date()),
+    }
+
+
+def mark_thread_read(client_id: int):
+    """Mark the other side's messages in this thread as read by the viewer."""
+    other = "client" if is_admin() else "admin"
+    updated = (
+        Message.query.filter_by(client_id=client_id, sender_role=other, read_at=None)
+        .update({"read_at": utc_now()}, synchronize_session=False)
+    )
+    if updated:
+        db.session.commit()
+
+
+def last_seen_message_id(client_id: int):
+    """Newest of the viewer's own messages that the other side has read (for 'Seen')."""
+    seen = (
+        Message.query.filter_by(client_id=client_id, sender_role=viewer_role())
+        .filter(Message.read_at.isnot(None))
+        .order_by(Message.id.desc())
+        .first()
+    )
+    return seen.id if seen else 0
+
+
+def build_inbox():
+    clients = Client.query.order_by(Client.name.asc()).all()
+    last_ids = dict(db.session.query(Message.client_id, func.max(Message.id)).group_by(Message.client_id).all())
+    last_msgs = {m.client_id: m for m in Message.query.filter(Message.id.in_(list(last_ids.values()) or [0])).all()}
+    unread = dict(
+        db.session.query(Message.client_id, func.count(Message.id))
+        .filter(Message.sender_role == "client", Message.read_at.is_(None))
+        .group_by(Message.client_id).all()
+    )
+    logins = client_login_map()
+    rows = []
+    for c in clients:
+        last = last_msgs.get(c.id)
+        if not c.is_active and not last:
+            continue
+        user = logins.get(c.id)
+        rows.append({
+            "client": c,
+            "last": last,
+            "last_local": to_local(last.created_at) if last else None,
+            "unread": unread.get(c.id, 0),
+            "online": is_online(user),
+            "has_login": user is not None and user.role != "disabled",
+        })
+    # Newest conversation first; clients without messages follow alphabetically.
+    rows.sort(key=lambda r: (r["last"] is None, -(r["last"].created_at.timestamp() if r["last"] else 0), r["client"].name.lower()))
+    return rows
+
+
+def notify_client_of_message(client: Client, body: str):
+    if not push_notifications_configured():
+        return
+    payload = {
+        "title": app.config["COACH_NAME"] or app.config["APP_NAME"],
+        "body": body if len(body) <= 140 else body[:137] + "...",
+        "icon": "/static/images/barbell.png",
+        "badge": "/static/images/barbell.png",
+        "url": f"/messages/{client.id}",
+        "tag": f"message-{client.id}",
+    }
+    changed = False
+    for subscription in PushSubscription.query.filter_by(client_id=client.id, is_active=True).all():
+        try:
+            send_push_subscription(subscription, payload)
+        except Exception as exc:
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            if status_code in (404, 410):
+                subscription.is_active = False
+                changed = True
+            else:
+                app.logger.warning("message push failed subscription=%s error=%s", subscription.id, exc)
+    if changed:
+        db.session.commit()
+
+
+@app.route("/messages")
+@login_required
+def messages_inbox():
+    if not is_admin():
+        return redirect(url_for("message_thread", client_id=current_client_id()))
+    return render_template("messages.html", inbox=build_inbox(), client=None, nav="chats", today=local_today())
+
+
+@app.route("/messages/<int:client_id>")
+@login_required
+def message_thread(client_id):
+    if not can_open_thread(client_id):
+        return "Forbidden", 403
+    viewer = current_user()
+    if not is_admin() and viewer and viewer.must_change_password:
+        return redirect(url_for("client_profile", client_id=client_id, tab="me", err="You must set a new password before using other tabs."))
+    client = get_or_404(Client, client_id)
+    mark_thread_read(client.id)
+    recent = (
+        Message.query.filter_by(client_id=client.id)
+        .order_by(Message.id.desc()).limit(MESSAGE_PAGE_SIZE).all()
+    )
+    messages = [serialize_message(m) for m in reversed(recent)]
+    client_user = client_login_map([client.id]).get(client.id)
+    return render_template(
+        "messages.html",
+        inbox=build_inbox() if is_admin() else None,
+        client=client,
+        messages=messages,
+        seen_id=last_seen_message_id(client.id),
+        client_activity=activity_label(client_user),
+        client_online=is_online(client_user),
+        client_has_login=client_user is not None and client_user.role != "disabled",
+        nav="chats" if is_admin() else "chat",
+        today=local_today(),
+    )
+
+
+@app.route("/messages/<int:client_id>/send", methods=["POST"])
+@login_required
+def send_message(client_id):
+    if not can_open_thread(client_id):
+        return "Forbidden", 403
+    client = get_or_404(Client, client_id)
+    wants_json = request.headers.get("X-Requested-With") == "XMLHttpRequest"
+    body = (request.form.get("body") or "").strip()
+    if not body or len(body) > MESSAGE_MAX_CHARS:
+        err = t("Write a message first.") if not body else t("Messages can be up to {n} characters.", n=MESSAGE_MAX_CHARS)
+        if wants_json:
+            return jsonify({"ok": False, "error": err}), 400
+        return redirect(url_for("message_thread", client_id=client.id))
+    message = Message(client_id=client.id, sender_role=viewer_role(), body=body)
+    db.session.add(message)
+    db.session.commit()
+    if is_admin():
+        notify_client_of_message(client, body)
+    if wants_json:
+        return jsonify({"ok": True, "message": serialize_message(message)})
+    return redirect(url_for("message_thread", client_id=client.id))
+
+
+@app.route("/messages/<int:client_id>/poll")
+@login_required
+def poll_messages(client_id):
+    if not can_open_thread(client_id):
+        return jsonify({"ok": False, "error": "Forbidden"}), 403
+    get_or_404(Client, client_id)
+    after = to_int(request.args.get("after"), default=0)
+    mark_thread_read(client_id)
+    new = (
+        Message.query.filter_by(client_id=client_id).filter(Message.id > after)
+        .order_by(Message.id.asc()).limit(MESSAGE_PAGE_SIZE).all()
+    )
+    return jsonify({
+        "ok": True,
+        "messages": [serialize_message(m) for m in new],
+        "seen_id": last_seen_message_id(client_id),
+    })
 
 
 # =========================

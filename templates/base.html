@@ -50,11 +50,13 @@
         <div class="ui-nav__inner">
         {% if viewer_is_admin %}
           <a href="{{ url_for('index') }}" data-ds-nav class="{{ 'is-active' if active == 'home' }}"><span class="ui-nav__icon">{{ icon("home") }}</span>{{ t("Home") }}</a>
+          <a href="{{ url_for('messages_inbox') }}" data-ds-nav class="{{ 'is-active' if active == 'chats' }}"><span class="ui-nav__icon">{{ icon("chat") }}{% if unread_messages %}<b class="ui-nav__badge">{{ unread_messages if unread_messages < 100 else "99+" }}</b>{% endif %}</span>{{ t("Chats") }}</a>
           <a href="{{ url_for('budget_tracker') }}" data-ds-nav class="{{ 'is-active' if active == 'money' }}"><span class="ui-nav__icon">{{ icon("wallet") }}</span>{{ t("Money") }}</a>
           <a href="{{ url_for('settings_page') }}" data-ds-nav class="{{ 'is-active' if active == 'settings' }}"><span class="ui-nav__icon">{{ icon("settings") }}</span>{{ t("Settings") }}</a>
         {% elif viewer_client_id %}
           <a href="{{ url_for('client_profile', client_id=viewer_client_id) }}" data-ds-nav class="{{ 'is-active' if active == 'today' }}"><span class="ui-nav__icon">{{ icon("home") }}</span>{{ t("Today") }}</a>
           <a href="{{ url_for('client_profile', client_id=viewer_client_id, tab='stats') }}" data-ds-nav class="{{ 'is-active' if active == 'progress' }}"><span class="ui-nav__icon">{{ icon("trend") }}</span>{{ t("Progress") }}</a>
+          <a href="{{ url_for('message_thread', client_id=viewer_client_id) }}" data-ds-nav class="{{ 'is-active' if active == 'chat' }}"><span class="ui-nav__icon">{{ icon("chat") }}{% if unread_messages %}<b class="ui-nav__badge">{{ unread_messages if unread_messages < 100 else "99+" }}</b>{% endif %}</span>{{ t("Chat") }}</a>
           <a href="{{ url_for('client_profile', client_id=viewer_client_id, tab='me') }}" data-ds-nav class="{{ 'is-active' if active == 'me' }}"><span class="ui-nav__icon">{{ icon("user") }}</span>{{ t("Me") }}</a>
         {% endif %}
         </div>

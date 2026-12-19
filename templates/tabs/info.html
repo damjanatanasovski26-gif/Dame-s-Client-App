@@ -205,7 +205,11 @@
           {% if client_user.role == "disabled" %}{{ pill(t("Deactivated"), "bad") }}{% elif client_online_now %}{{ pill(t("Online now"), "good") }}{% else %}{{ pill(t("Active"), "plain") }}{% endif %}
         </div>
         <div class="ui-row">
-          <span class="ui-row__main"><span class="ui-row__sub">{{ t("Last seen") }}</span><span class="ui-row__title">{{ client_last_seen_display }}</span></span>
+          <span class="ui-row__main"><span class="ui-row__sub">{{ t("Last active") }}</span><span class="ui-row__title">{{ client_activity }}</span></span>
+        </div>
+        <div class="ui-row">
+          <span class="ui-row__main"><span class="ui-row__sub">{{ t("Last login") }}</span>
+            <span class="ui-row__title">{% if client_last_login_local %}{{ short_date(client_last_login_local) }} {{ client_last_login_local.year }}, {{ client_last_login_local.strftime("%H:%M") }}{% else %}–{% endif %}</span></span>
         </div>
       </div>
 

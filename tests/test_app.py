@@ -18,7 +18,7 @@ os.close(_fd)
 os.environ["TRAINER_DATABASE_URI"] = f"sqlite:///{TEST_DB_PATH}"
 os.environ.pop("DATABASE_URL", None)
 
-from app import app, db, add_months, get_current_plan, local_today, payment_due_date, send_due_payment_reminders, MembershipPause, BudgetDay, BudgetWeek, Client, ClientGoal, ClientNote, FoodItem, FoodLogEntry, Measurement, Payment, PaymentReminderLog, PushSubscription, SessionLog, StrengthLogEntry, User, WeightReminderLog, import_capnutra_foods, seed_admin, is_probable_nutrition_label, parse_capnutra_food_rows, parse_capnutra_total_pages, parse_label_text, scan_label_file_text, seed_reference_foods
+from app import app, db, add_months, get_current_plan, local_today, payment_due_date, send_due_payment_reminders, MembershipPause, Message, BudgetDay, BudgetWeek, Client, ClientGoal, ClientNote, FoodItem, FoodLogEntry, Measurement, Payment, PaymentReminderLog, PushSubscription, SessionLog, StrengthLogEntry, User, WeightReminderLog, import_capnutra_foods, seed_admin, is_probable_nutrition_label, parse_capnutra_food_rows, parse_capnutra_total_pages, parse_label_text, scan_label_file_text, seed_reference_foods
 
 
 @event.listens_for(Engine, "connect")
@@ -1132,6 +1132,65 @@ class TrainerAppTests(unittest.TestCase):
         self._create_user("self_user", "pass123", client_id=client_id)
         self._login("self_user", "pass123")
         self.assertEqual(self.client.post(f"/client/{client_id}/membership/pause", data={}).status_code, 403)
+
+    def test_coach_and_client_can_message_each_other(self):
+        client_id = self._create_client(name="Chatty")
+        self._create_user("admin", "admin123", role="admin")
+        self._create_user("chatty", "pass123", client_id=client_id)
+        ajax = {"X-Requested-With": "XMLHttpRequest"}
+
+        self._login("admin", "admin123")
+        resp = self.client.post(f"/messages/{client_id}/send", data={"body": "Hi <b>there</b>"}, headers=ajax)
+        self.assertTrue(resp.get_json()["ok"])
+        self.assertTrue(resp.get_json()["message"]["mine"])
+        self.client.get("/logout")
+
+        self._login("chatty", "pass123")
+        page = self.client.get(f"/messages/{client_id}")
+        self.assertIn(b"Hi &lt;b&gt;there&lt;/b&gt;", page.data)  # escaped, not rendered as HTML
+        with app.app_context():
+            self.assertIsNotNone(Message.query.one().read_at)  # opening the thread marks it read
+        resp = self.client.post(f"/messages/{client_id}/send", data={"body": "Hello coach"}, headers=ajax)
+        reply_id = resp.get_json()["message"]["id"]
+        self.client.get("/logout")
+
+        self._login("admin", "admin123")
+        inbox = self.client.get("/messages")
+        self.assertIn(b"Hello coach", inbox.data)
+        polled = self.client.get(f"/messages/{client_id}/poll?after=0").get_json()
+        self.assertEqual([m["id"] for m in polled["messages"]][-1], reply_id)
+        self.assertFalse(polled["messages"][-1]["mine"])
+        self.assertTrue(polled["seen_id"] > 0)  # the client read the coach's first message
+
+    def test_client_cannot_read_another_clients_messages(self):
+        mine = self._create_client(name="Mine")
+        other = self._create_client(name="Other")
+        self._create_user("mine_user", "pass123", client_id=mine)
+        self._login("mine_user", "pass123")
+        self.assertEqual(self.client.get(f"/messages/{other}").status_code, 403)
+        self.assertEqual(self.client.get(f"/messages/{other}/poll").status_code, 403)
+        self.assertEqual(self.client.post(f"/messages/{other}/send", data={"body": "x"}).status_code, 403)
+        # A client's inbox link goes straight to their own thread.
+        self.assertTrue(self.client.get("/messages").headers["Location"].endswith(f"/messages/{mine}"))
+
+    def test_empty_message_is_rejected(self):
+        client_id = self._create_client(name="Quiet")
+        self._create_user("admin", "admin123", role="admin")
+        self._login("admin", "admin123")
+        resp = self.client.post(f"/messages/{client_id}/send", data={"body": "   "}, headers={"X-Requested-With": "XMLHttpRequest"})
+        self.assertEqual(resp.status_code, 400)
+        with app.app_context():
+            self.assertEqual(Message.query.count(), 0)
+
+    def test_client_page_shows_activity_status(self):
+        client_id = self._create_client(name="Seen Recently")
+        user_id = self._create_user("seen_user", "pass123", client_id=client_id)
+        self._create_user("admin", "admin123", role="admin")
+        with app.app_context():
+            db.session.get(User, user_id).last_seen_at = datetime.utcnow() - timedelta(hours=3)
+            db.session.commit()
+        self._login("admin", "admin123")
+        self.assertIn(b"Active 3h ago", self.client.get(f"/client/{client_id}").data)
 
     def test_seed_food_prune_keeps_foods_that_were_logged(self):
         client_id = self._create_client(name="Logger")

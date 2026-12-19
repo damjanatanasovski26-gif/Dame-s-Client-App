@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+{% from "ui.html" import icon, top, initials %}
+{% set title = (client.name if client and viewer_is_admin else t("Chat")) if client else t("Chats") %}
+{% set page_class = "ui-chat-page" ~ (" has-thread" if client else "") ~ (" has-inbox" if inbox is not none else "") %}
+
+{% block content %}
+<div class="ui-chat-layout">
+  {% if inbox is not none %}
+    <aside class="ui-inbox" aria-label="{{ t('Chats') }}">
+      {{ top(t("Chats")) }}
+      <div class="ui-search">
+        {{ icon("search") }}
+        <input id="inboxSearch" class="ui-input" type="search" placeholder="{{ t('Search clients') }}" autocomplete="off" aria-label="{{ t('Search clients') }}">
+      </div>
+      <div class="ui-inbox__list" id="inboxList">
+        {% for row in inbox %}
+          {% set c = row.client %}
+          <a class="ui-inbox__row{{ ' is-active' if client and client.id == c.id }}{{ ' is-unread' if row.unread }}" href="{{ url_for('message_thread', client_id=c.id) }}" data-ds-nav data-name="{{ c.name|lower }}">
+            <span class="ui-avatar{{ ' is-online' if row.online }}">{{ initials(c.name) }}</span>
+            <span class="ui-row__main">
+              <span class="ui-inbox__top">
+                <span class="ui-row__title">{{ c.name }}</span>
+                {% if row.last_local %}
+                  <span class="ui-inbox__time">{{ row.last_local.strftime("%H:%M") if row.last_local.date() == today else short_date(row.last_local) }}</span>
+                {% endif %}
+              </span>
+              <span class="ui-inbox__preview">
+                {%- if row.last -%}
+                  {% if row.last.sender_role == "admin" %}{{ t("You") }}: {% endif %}{{ row.last.body|truncate(60, True, "…") }}
+                {%- elif not row.has_login -%}{{ t("No login yet") }}
+                {%- else -%}{{ t("Say hello") }}{%- endif -%}
+              </span>
+            </span>
+            {% if row.unread %}<span class="ui-badge" aria-label="{{ t('{n} unread', n=row.unread) }}">{{ row.unread }}</span>{% endif %}
+          </a>
+        {% else %}
+          <div class="ui-empty">{{ icon("user") }}<span>{{ t("No clients yet.") }}</span></div>
+        {% endfor %}
+      </div>
+    </aside>
+  {% endif %}
+
+  {% if client %}
+    <section class="ui-thread" id="thread"
+             data-poll-url="{{ url_for('poll_messages', client_id=client.id) }}"
+             data-send-url="{{ url_for('send_message', client_id=client.id) }}"
+             data-last-id="{{ messages[-1].id if messages else 0 }}"
+             data-seen-id="{{ seen_id }}">
+      <header class="ui-thread__head">
+        {% if viewer_is_admin %}
+          <a class="ui-iconbtn ui-thread__back" href="{{ url_for('messages_inbox') }}" data-ds-nav aria-label="{{ t('Back') }}">{{ icon("back") }}</a>
+          <span class="ui-avatar{{ ' is-online' if client_online }}">{{ initials(client.name) }}</span>
+          <span class="ui-row__main">
+            <span class="ui-row__title">{{ client.name }}</span>
+            <span class="ui-row__sub{{ ' is-online-text' if client_online }}">{{ client_activity }}</span>
+          </span>
+          <a class="ui-iconbtn" href="{{ url_for('client_profile', client_id=client.id) }}" data-ds-nav aria-label="{{ t('Open profile') }}">{{ icon("user") }}</a>
+        {% else %}
+          <span class="ui-avatar ui-avatar--coach">{{ initials(app_name) }}</span>
+          <span class="ui-row__main">
+            <span class="ui-row__title">{{ t("Your coach") }}</span>
+            <span class="ui-row__sub">{{ app_name }}</span>
+          </span>
+        {% endif %}
+      </header>
+
+      <div class="ui-thread__msgs" id="threadMsgs" aria-live="polite">
+        {% if viewer_is_admin and not client_has_login %}
+          <p class="ui-thread__note">{{ t("{name} doesn't have a login yet. They'll see your messages once you create one.", name=client.name.split()[0]) }}</p>
+        {% endif %}
+        {% set ns = namespace(day=None) %}
+        {% for m in messages %}
+          {% if m.day != ns.day %}
+            <div class="ui-thread__day" data-day="{{ m.day }}"><span>{{ m.day_label }}</span></div>
+            {% set ns.day = m.day %}
+          {% endif %}
+          <div class="ui-bubble{{ ' is-mine' if m.mine }}" data-id="{{ m.id }}">
+            <span class="ui-bubble__text">{{ m.body }}</span>
+            <span class="ui-bubble__time">{{ m.time }}</span>
+          </div>
+        {% endfor %}
+        {% if not messages %}
+          <div class="ui-empty ui-thread__empty">{{ icon("note") }}<span>{{ t("No messages yet. Say hello.") if viewer_is_admin else t("Ask your coach anything here.") }}</span></div>
+        {% endif %}
+        <div class="ui-thread__seen" id="threadSeen" hidden>{{ t("Seen") }}</div>
+      </div>
+
+      <form class="ui-composer" id="composer" method="POST" action="{{ url_for('send_message', client_id=client.id) }}" data-no-ajax>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="ui-hidden" for="composerInput">{{ t("Message") }}</label>
+        <textarea id="composerInput" name="body" rows="1" maxlength="2000" placeholder="{{ t('Message…') }}" required></textarea>
+        <button type="submit" class="ui-composer__send" aria-label="{{ t('Send') }}">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </button>
+      </form>
+    </section>
+  {% elif inbox is not none %}
+    <section class="ui-thread ui-thread--empty">
+      <div class="ui-empty">{{ icon("note") }}<span>{{ t("Pick a client to open your conversation.") }}</span></div>
+    </section>
+  {% endif %}
+</div>
+
+<script>
+  (function () {
+    // Inbox search
+    const search = document.getElementById("inboxSearch");
+    if (search) {
+      search.addEventListener("input", function () {
+        const q = search.value.trim().toLowerCase();
+        document.querySelectorAll("#inboxList [data-name]").forEach(function (row) {
+          row.hidden = Boolean(q) && row.dataset.name.indexOf(q) === -1;
+        });
+      });
+    }
+
+    const thread = document.getElementById("thread");
+    if (window.__chatPoll) { window.clearInterval(window.__chatPoll); window.__chatPoll = null; }
+    if (!thread) return;
+
+    const list = document.getElementById("threadMsgs");
+    const seenEl = document.getElementById("threadSeen");
+    const form = document.getElementById("composer");
+    const input = document.getElementById("composerInput");
+    const T = {{ {"failed": t("Couldn't send. Check your connection and try again.")}|tojson }};
+    let lastId = Number(thread.dataset.lastId) || 0;
+    let seenId = Number(thread.dataset.seenId) || 0;
+    let sending = false;
+
+    function atBottom() { return list.scrollHeight - list.scrollTop - list.clientHeight < 80; }
+    function toBottom() { list.scrollTop = list.scrollHeight; }
+
+    function updateSeen() {
+      const mine = list.querySelectorAll(".ui-bubble.is-mine");
+      const last = mine[mine.length - 1];
+      const bubbles = list.querySelectorAll(".ui-bubble");
+      const newest = bubbles[bubbles.length - 1];
+      // "Seen" only under my newest message, and only while it is the newest in the thread.
+      const show = last && newest === last && Number(last.dataset.id) <= seenId;
+      seenEl.hidden = !show;
+      if (show) last.after(seenEl);
+    }
+
+    function append(m) {
+      if (list.querySelector('.ui-bubble[data-id="' + m.id + '"]')) return;
+      const empty = list.querySelector(".ui-thread__empty");
+      if (empty) empty.remove();
+      const days = list.querySelectorAll(".ui-thread__day");
+      const lastDay = days.length ? days[days.length - 1].dataset.day : null;
+      if (lastDay !== m.day) {
+        const sep = document.createElement("div");
+        sep.className = "ui-thread__day";
+        sep.dataset.day = m.day;
+        const label = document.createElement("span");
+        label.textContent = m.day_label;
+        sep.appendChild(label);
+        list.insertBefore(sep, seenEl);
+      }
+      const b = document.createElement("div");
+      b.className = "ui-bubble" + (m.mine ? " is-mine" : "");
+      b.dataset.id = m.id;
+      const text = document.createElement("span");
+      text.className = "ui-bubble__text";
+      text.textContent = m.body;
+      const time = document.createElement("span");
+      time.className = "ui-bubble__time";
+      time.textContent = m.time;
+      b.append(text, time);
+      list.insertBefore(b, seenEl);
+      lastId = Math.max(lastId, m.id);
+    }
+
+    function poll() {
+      if (!document.body.contains(thread)) { window.clearInterval(window.__chatPoll); return; }
+      if (document.hidden) return;
+      fetch(thread.dataset.pollUrl + "?after=" + lastId, { credentials: "same-origin", cache: "no-store", headers: { "X-Requested-With": "XMLHttpRequest" } })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (!data.ok) return;
+          const stick = atBottom();
+          data.messages.forEach(append);
+          seenId = data.seen_id || seenId;
+          updateSeen();
+          if (stick && data.messages.length) toBottom();
+        })
+        .catch(function () {});
+    }
+
+    function grow() {
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight, 132) + "px";
+    }
+
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      const body = input.value.trim();
+      if (!body || sending) return;
+      sending = true;
+      const data = new FormData(form);
+      fetch(thread.dataset.sendUrl, { method: "POST", body: data, credentials: "same-origin", headers: { "X-Requested-With": "XMLHttpRequest" } })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+        .then(function (res) {
+          if (!res.ok || !res.d.ok) throw new Error(res.d.error || T.failed);
+          append(res.d.message);
+          input.value = "";
+          grow();
+          updateSeen();
+          toBottom();
+        })
+        .catch(function (err) {
+          const note = document.createElement("p");
+          note.className = "ui-thread__note ui-thread__note--bad";
+          note.textContent = err.message || T.failed;
+          list.insertBefore(note, seenEl);
+          toBottom();
+          window.setTimeout(function () { note.remove(); }, 5000);
+        })
+        .finally(function () { sending = false; input.focus(); });
+    });
+
+    input.addEventListener("input", grow);
+    input.addEventListener("keydown", function (e) {
+      // Enter sends on a keyboard; on phones Enter adds a line and the send button sends.
+      const touch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+      if (e.key === "Enter" && !e.shiftKey && !touch) { e.preventDefault(); form.requestSubmit(); }
+    });
+
+    updateSeen();
+    toBottom();
+    window.__chatPoll = window.setInterval(poll, 4000);
+  })();
+</script>
+{% endblock %}

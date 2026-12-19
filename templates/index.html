@@ -82,7 +82,7 @@
       {% for row in client_rows %}
         {% set c = row.client %}
         <div class="ui-row" data-client-name="{{ c.name|lower }}">
-          <a class="ui-avatar" href="{{ url_for('client_profile', client_id=c.id) }}" data-ds-nav aria-hidden="true" tabindex="-1">{{ initials(c.name) }}</a>
+          <a class="ui-avatar{{ ' is-online' if row.online }}" href="{{ url_for('client_profile', client_id=c.id) }}" data-ds-nav aria-hidden="true" tabindex="-1" title="{{ t('Active now') if row.online else '' }}">{{ initials(c.name) }}</a>
           <a class="ui-row__main" href="{{ url_for('client_profile', client_id=c.id) }}" data-ds-nav>
             <span class="ui-row__title">{{ c.name }}{% if not c.is_active %} {{ pill(t("Inactive"), "plain") }}{% elif row.status and row.status.paused %} {{ pill(t("Paused"), "warn") }}{% endif %}</span>
             <span class="ui-row__sub">
