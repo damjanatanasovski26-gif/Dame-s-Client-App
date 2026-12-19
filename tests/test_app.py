@@ -1190,6 +1190,13 @@ class TrainerAppTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertFalse(resp.headers["Location"].startswith("//"))
 
+    def test_brazilian_portuguese(self):
+        self.client.get("/lang/pt", headers={"X-Requested-With": "XMLHttpRequest"})
+        page = self.client.get("/login").data.decode()
+        self.assertIn('lang="pt-BR"', page)
+        self.assertIn("Entrar", page)
+        self.assertIn("Manter conectado", page)
+
     def test_client_cannot_read_another_clients_messages(self):
         mine = self._create_client(name="Mine")
         other = self._create_client(name="Other")

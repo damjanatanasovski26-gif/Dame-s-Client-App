@@ -24,6 +24,7 @@
     <div class="ui-lang" data-lang-switch>
       <a href="{{ url_for('set_language', code='en', next=request.full_path) }}" class="{{ 'is-active' if lang == 'en' }}">EN</a>
       <a href="{{ url_for('set_language', code='mk', next=request.full_path) }}" class="{{ 'is-active' if lang == 'mk' }}">МК</a>
+      <a href="{{ url_for('set_language', code='pt', next=request.full_path) }}" class="{{ 'is-active' if lang == 'pt' }}" lang="pt-BR">PT</a>
     </div>
   </div>
 </section>

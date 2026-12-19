@@ -5,7 +5,7 @@ switched language. English is the key, so a missing translation falls back to En
 instead of showing a blank. Placeholders use str.format names: t("{n} days", n=3).
 """
 
-LANGUAGES = ("en", "mk")
+LANGUAGES = ("en", "mk", "pt")
 DEFAULT_LANGUAGE = "en"
 
 MK = {
@@ -562,7 +562,9 @@ MK = {
     "Friday": "Петок", "Saturday": "Сабота", "Sunday": "Недела",
 }
 
-TRANSLATIONS = {"mk": MK}
+from i18n_pt import PT  # noqa: E402  (kept in its own file; it is long)
+
+TRANSLATIONS = {"mk": MK, "pt": PT}
 
 MONTHS = ("January", "February", "March", "April", "May", "June", "July",
           "August", "September", "October", "November", "December")

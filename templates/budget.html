@@ -86,7 +86,7 @@
     {% for d in view.days %}
       <div class="ui-row ui-bday tone-{{ d.tone }}{{ ' is-today' if d.is_today }}" data-budget-day="{{ d.date.isoformat() }}">
         <div class="ui-row__main">
-          <span class="ui-row__title">{{ t(d.name)[:3] if lang == 'en' else t(d.name) }} {{ d.date.day }}{% if d.is_today %} {{ pill(t("Today"), "plain") }}{% endif %}</span>
+          <span class="ui-row__title">{{ t(d.name) if lang == 'mk' else t(d.name)[:3] }} {{ d.date.day }}{% if d.is_today %} {{ pill(t("Today"), "plain") }}{% endif %}</span>
           <span class="ui-row__sub" data-budget-note>
             {%- if d.logged and view.has_budget -%}
               {{ t("{n} over", n=(d.leftover|abs)|mkd) if d.over else t("{n} left", n=d.leftover|mkd) }}
