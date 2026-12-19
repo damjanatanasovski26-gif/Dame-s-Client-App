@@ -1,908 +1,512 @@
-{% from "components.html" import ds_icon %}
-{% set daily_totals = nutrition_summary.totals %}
-{% set energy_goal = nutrition_summary.goal or 0 %}
-{% set protein_goal = nutrition_summary.protein_goal or 0 %}
-{% set carbs_goal = nutrition_summary.carbs_goal or 0 %}
-{% set fat_goal = nutrition_summary.fat_goal or 0 %}
-{% set energy_ratio = (daily_totals.calories / energy_goal * 100) if energy_goal else 0 %}
-{% set protein_ratio = (daily_totals.protein / protein_goal * 100) if protein_goal else 0 %}
-{% set carbs_ratio = (daily_totals.carbs / carbs_goal * 100) if carbs_goal else 0 %}
-{% set fat_ratio = (daily_totals.fat / fat_goal * 100) if fat_goal else 0 %}
-{% set protein_over_pct = ([((protein_ratio - 100) / 20 * 100), 100]|min) if protein_ratio >= 100 else 0 %}
-{% set carbs_over_pct = ([((carbs_ratio - 100) / 20 * 100), 100]|min) if carbs_ratio >= 100 else 0 %}
-{% set fat_over_pct = ([((fat_ratio - 100) / 20 * 100), 100]|min) if fat_ratio >= 100 else 0 %}
-{% set consumed_macro_kcal = daily_totals.protein * 4 + daily_totals.carbs * 4 + daily_totals.fat * 9 %}
-{% set consumed_protein_slice = (daily_totals.protein * 4 / consumed_macro_kcal * 100) if consumed_macro_kcal else 0 %}
-{% set consumed_carbs_slice = consumed_protein_slice + ((daily_totals.carbs * 4 / consumed_macro_kcal * 100) if consumed_macro_kcal else 0) %}
-{% set meal_keys = [("breakfast", "Breakfast"), ("lunch", "Lunch"), ("dinner", "Dinner"), ("snack", "Snack")] %}
+{% from "ui.html" import icon, button, kcal_ring, sheet, csrf, toast %}
+{% set ns = nutrition_summary %}
+{% set meal_keys = [("breakfast", t("Breakfast")), ("lunch", t("Lunch")), ("dinner", t("Dinner")), ("snack", t("Snack"))] %}
+{% set sections = {} %}
+{% for section in ns.meal_sections %}{% set _ = sections.update({section["key"]: section}) %}{% endfor %}
 
-<div class="nutrition-app" id="nutritionApp">
-  <a class="nutrition-hub-link" href="{{ url_for('client_profile', client_id=client.id, tab='info') }}">Back to Trainer's Hub</a>
-  {% if err %}
-    <div class="nutrition-message-inline nutrition-message-error">{{ err }}</div>
-  {% endif %}
-  {% if msg %}
-    <div class="nutrition-message-inline nutrition-message-success">{{ msg }}</div>
-  {% endif %}
-  <section class="nutrition-view is-active" id="nutritionDiaryView" aria-label="Nutrition diary">
-    <header class="nutrition-app-header">
-      <div>
-        <h2 id="nutritionDayTitle">{{ nutrition_day_title }}</h2>
-        <span id="nutritionDayDate">{{ nutrition_date.strftime("%d/%m/%Y") }}</span>
+{% if err %}{{ toast(err, "bad") }}{% endif %}
+{% if msg %}{{ toast(msg) }}{% endif %}
+
+<div id="nutri" data-date="{{ nutrition_date.isoformat() }}">
+  <div class="ui-daynav">
+    <button type="button" class="ui-iconbtn" data-day-step="-1" aria-label="{{ t('Previous day') }}">{{ icon("back") }}</button>
+    <div class="ui-daynav__label">
+      <b id="nutriDayTitle">{{ t(nutrition_day_title) }}</b>
+      <span id="nutriDayDate">{{ weekday_name(nutrition_date) }}, {{ short_date(nutrition_date) }}</span>
+    </div>
+    <button type="button" class="ui-iconbtn" data-day-step="1" aria-label="{{ t('Next day') }}" {% if nutrition_date >= nutrition_today %}disabled{% endif %}>{{ icon("chevron") }}</button>
+  </div>
+
+  <section class="ui-card" aria-label="{{ t('Daily totals') }}">
+    <div class="ui-kcal">
+      <div id="nutriRing">{{ kcal_ring(ns.totals, ns.goal, t("of {n}", n="{:,}".format(ns.goal|int)) if ns.goal else "kcal") }}</div>
+      <div class="ui-macros">
+        {% for key, label, goal in (("protein", t("Protein"), ns.protein_goal), ("carbs", t("Carbs"), ns.carbs_goal), ("fat", t("Fat"), ns.fat_goal)) %}
+          {% set val = ns.totals[key] %}
+          <div class="ui-macro" data-macro="{{ key }}">
+            <div class="ui-macro__head"><span>{{ label }}</span><span><b data-val>{{ val|round(1) }}</b> / <span data-goal>{{ goal|round|int if goal else "–" }}</span> g</span></div>
+            <div class="ui-bar ui-bar--{{ key }}{{ ' ui-bar--over' if goal and val > goal }}"><i style="width:{{ [((val / goal * 100) if goal else 0), 100]|min }}%"></i></div>
+          </div>
+        {% endfor %}
       </div>
-    </header>
-
-    <section class="nutrition-rings-card">
-      <button class="nutrition-ring-nav nutrition-ring-nav-prev" type="button" data-date-step="-1" aria-label="Previous day"></button>
-      <button class="nutrition-ring-nav nutrition-ring-nav-next" type="button" data-date-step="1" aria-label="Next day" {% if nutrition_date >= nutrition_today %}hidden{% endif %}></button>
-
-      <div class="nutrition-calorie-head">
-        <div class="nutrition-calorie-ring {% if energy_goal and daily_totals.calories > energy_goal %}nutrition-calorie-ring-over{% elif energy_ratio >= 85 %}nutrition-calorie-ring-warn{% endif %}" data-ring="energy" style="--ring-progress: {{ energy_ratio if energy_ratio < 100 else 100 }};">
-          <div>
-            <b class="nutrition-ring-current">{{ daily_totals.calories|round|int }}</b>
-            <span>of <span class="nutrition-ring-goal">{{ energy_goal }}</span> kcal</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="nutrition-macro-bars">
-        <div class="nutrition-macro-bar nutrition-macro-bar-protein {{ 'is-over-goal' if protein_ratio >= 100 else '' }}" data-ring="protein" style="--ring-progress: {{ protein_ratio if protein_ratio < 100 else 100 }}; --over-pct: {{ protein_over_pct }}%;">
-          <div class="nutrition-macro-bar__head">
-            <span class="nutrition-macro-bar__label">Protein</span>
-            <span class="nutrition-macro-bar__value"><b class="nutrition-ring-current">{{ daily_totals.protein }}</b>/<span class="nutrition-ring-goal">{{ protein_goal }}</span>g</span>
-          </div>
-          <div class="nutrition-macro-bar__track"><div class="nutrition-macro-bar__fill"></div></div>
-        </div>
-        <div class="nutrition-macro-bar nutrition-macro-bar-carbs {{ 'is-over-goal' if carbs_ratio >= 100 else '' }}" data-ring="carbs" style="--ring-progress: {{ carbs_ratio if carbs_ratio < 100 else 100 }}; --over-pct: {{ carbs_over_pct }}%;">
-          <div class="nutrition-macro-bar__head">
-            <span class="nutrition-macro-bar__label">Carbs</span>
-            <span class="nutrition-macro-bar__value"><b class="nutrition-ring-current">{{ daily_totals.carbs }}</b>/<span class="nutrition-ring-goal">{{ carbs_goal }}</span>g</span>
-          </div>
-          <div class="nutrition-macro-bar__track"><div class="nutrition-macro-bar__fill"></div></div>
-        </div>
-        <div class="nutrition-macro-bar nutrition-macro-bar-fat {{ 'is-over-goal' if fat_ratio >= 100 else '' }}" data-ring="fat" style="--ring-progress: {{ fat_ratio if fat_ratio < 100 else 100 }}; --over-pct: {{ fat_over_pct }}%;">
-          <div class="nutrition-macro-bar__head">
-            <span class="nutrition-macro-bar__label">Fat</span>
-            <span class="nutrition-macro-bar__value"><b class="nutrition-ring-current">{{ daily_totals.fat }}</b>/<span class="nutrition-ring-goal">{{ fat_goal }}</span>g</span>
-          </div>
-          <div class="nutrition-macro-bar__track"><div class="nutrition-macro-bar__fill"></div></div>
-        </div>
-      </div>
-
+    </div>
+    <div class="ui-card__head" style="align-items:center">
+      <span class="ui-row__sub" id="nutriStatus">{{ t(ns.status) }}</span>
       {% if is_admin %}
-        <button class="nutrition-admin-target" type="button" data-open-target>Change Daily Calories</button>
+        <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-open="targetSheet">{{ icon("target") }}{{ t("Daily target") }}: <span class="nutrition-ring-goal">{{ client.daily_calorie_target or "–" }}</span></button>
       {% endif %}
-    </section>
+    </div>
+  </section>
 
-    <section class="nutrition-meals" aria-label="Meals">
-      {% for meal_key, meal_label in meal_keys %}
-        {% set meal = namespace(section=None) %}
-        {% for section in nutrition_summary.meal_sections %}
-          {% if section["key"] == meal_key %}
-            {% set meal.section = section %}
+  <div class="ui-sections" id="nutriMeals">
+    {% for meal_key, meal_label in meal_keys %}
+      {% set sec = sections.get(meal_key) %}
+      <section class="ui-section ui-meal" data-meal-section="{{ meal_key }}">
+        <div class="ui-meal__head">
+          <div class="ui-row__main">
+            <span class="ui-row__title">{{ meal_label }}</span>
+            <span class="ui-row__sub" data-meal-kcal>{{ (sec["calories"]|round|int) if sec else 0 }} kcal</span>
+          </div>
+          <button type="button" class="ui-btn ui-btn--secondary ui-btn--sm" data-add-food="{{ meal_key }}" aria-label="{{ t('Add food to {meal}', meal=meal_label) }}">{{ icon("plus") }}{{ t("Add") }}</button>
+        </div>
+        <div class="ui-meal__items" data-meal-items>
+          {% if sec %}
+            {% for item in sec["items"] %}
+              <div class="ui-row">
+                <div class="ui-row__main"><span class="ui-row__title">{{ item.food_name }}</span><span class="ui-row__sub">{{ item.quantity_grams }} g</span></div>
+                <span class="num" style="font-size:16px">{{ item.calories|round|int }} kcal</span>
+                <form action="{{ url_for('delete_food_log_entry', client_id=client.id, log_id=item.id) }}" method="POST" data-ds-confirm="{{ t('Remove this food from the diary?') }}">
+                  {{ csrf() }}
+                  <button type="submit" class="ui-meal__del" aria-label="{{ t('Delete') }}">{{ icon("close", 16) }}</button>
+                </form>
+              </div>
+            {% endfor %}
           {% endif %}
-        {% endfor %}
-        <article class="nutrition-meal-card" data-meal-section="{{ meal_key }}">
-          <div class="nutrition-meal-top">
-            <button class="nutrition-meal-plus" type="button" data-open-meal-actions data-meal="{{ meal_key }}" aria-label="Add {{ meal_label }}">+</button>
-            <div>
-              <h3>{{ meal_label }}</h3>
-              <span>{{ meal.section["calories"]|round|int if meal.section else 0 }} kcal</span>
-            </div>
-          </div>
-          <div class="nutrition-meal-action-rail" hidden>
-            <button type="button" data-open-food-list data-meal="{{ meal_key }}" aria-label="Add Food" title="Add Food"><span class="nutrition-logo nutrition-logo-food"></span></button>
-            <button type="button" data-scan-camera data-meal="{{ meal_key }}" aria-label="Scan Food Label" title="Scan Food Label"><span class="nutrition-logo nutrition-logo-scan"></span></button>
-            <button type="button" data-upload-label data-meal="{{ meal_key }}" aria-label="Upload Label Photo" title="Upload Label Photo"><span class="nutrition-logo nutrition-logo-upload"></span></button>
-          </div>
-          <div class="nutrition-meal-entries">
-            {% if meal.section %}
-              {% for item in meal.section["items"] %}
-                <div class="nutrition-entry-row">
-                  <div>
-                    <b>{{ item.food_name }}</b>
-                    <span>{{ item.quantity_grams }}g</span>
-                  </div>
-                  <div>
-                    <b>{{ item.calories }} kcal</b>
-                    <form class="nutrition-delete-form" action="{{ url_for('delete_food_log_entry', client_id=client.id, log_id=item.id) }}" method="POST" data-ds-confirm="Delete this logged food?">
-                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                      <button type="submit">Delete</button>
-                    </form>
-                  </div>
-                </div>
-              {% endfor %}
-            {% else %}
-              <p>No foods logged yet.</p>
-            {% endif %}
-          </div>
-        </article>
+        </div>
+      </section>
+    {% endfor %}
+  </div>
+</div>
+
+{# ---------- Add food: pick ---------- #}
+<div id="foodPickSheet" class="ui-sheet-backdrop" data-ds-modal>
+  <div class="ui-sheet ui-sheet--tall" role="dialog" aria-modal="true" aria-labelledby="foodPickTitle">
+    <div class="ui-sheet__grabber"></div>
+    <div class="ui-sheet__head">
+      <div>
+        <h2 class="ui-sheet__title" id="foodPickTitle">{{ t("Add food") }}</h2>
+        <span class="ui-row__sub" id="foodPickMeal"></span>
+      </div>
+      <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-close>{{ t("Close") }}</button>
+    </div>
+    <div class="ui-btnrow">
+      {{ button(t("Scan label"), variant="secondary", size="sm", icon_name="camera", attrs='data-scan="camera"' ~ (' disabled' if not label_scan_enabled else '')) }}
+      {{ button(t("Upload photo"), variant="secondary", size="sm", icon_name="upload", attrs='data-scan="upload"' ~ (' disabled' if not label_scan_enabled else '')) }}
+      {{ button(t("Custom food"), variant="secondary", size="sm", icon_name="edit", attrs='data-manual-food') }}
+    </div>
+    <div class="ui-search">
+      {{ icon("search") }}
+      <input id="foodSearch" class="ui-input" type="search" placeholder="{{ t('Search foods') }}" autocomplete="off" aria-label="{{ t('Search foods') }}">
+    </div>
+    <div class="ui-tabs" role="tablist">
+      <a href="#" class="is-active" data-food-tab="all" role="tab">{{ t("All") }}</a>
+      <a href="#" data-food-tab="recent" role="tab">{{ t("Recent") }}</a>
+      <a href="#" data-food-tab="frequent" role="tab">{{ t("Frequent") }}</a>
+      <a href="#" data-food-tab="custom" role="tab">{{ t("Mine") }}</a>
+    </div>
+    <div class="ui-rows ui-foodlist" id="foodList">
+      {% for food in foods %}
+        {% set usage = food_usage_stats.get(food.id, {}) %}
+        <button type="button" class="ui-row" data-food
+          data-id="{{ food.id }}" data-name="{{ food.name }}{% if food.brand %} - {{ food.brand }}{% endif %}"
+          data-custom="{{ 1 if food.client_id else 0 }}" data-frequency="{{ usage.get('count', 0) }}" data-recent="{{ usage.get('last_used', '') }}"
+          data-search="{{ (food.name ~ ' ' ~ (food.brand or ''))|lower }}"
+          data-kcal="{{ food.calories_per_100g }}" data-protein="{{ food.protein_per_100g }}" data-carbs="{{ food.carbs_per_100g }}" data-fat="{{ food.fat_per_100g }}">
+          <span class="ui-row__main">
+            <span class="ui-row__title">{{ food.name }}{% if food.brand %}<span class="ui-muted">, {{ food.brand }}</span>{% endif %}</span>
+            <span class="ui-row__sub">{{ food.calories_per_100g|round|int }} kcal · P {{ food.protein_per_100g|round(1) }} · C {{ food.carbs_per_100g|round(1) }} · F {{ food.fat_per_100g|round(1) }} / 100 g</span>
+          </span>
+          {% if food.client_id %}<span class="ui-pill ui-pill--plain">{{ t("Mine") }}</span>{% endif %}
+        </button>
       {% endfor %}
-    </section>
-  </section>
+    </div>
+    <div class="ui-empty" id="foodEmpty" hidden>
+      {{ icon("search") }}<span id="foodEmptyText">{{ t("No food matches your search.") }}</span>
+      {{ button(t("Add it as a custom food"), size="sm", attrs='data-manual-food') }}
+    </div>
+  </div>
+</div>
 
-  <nav class="nutrition-action-footer" aria-label="Nutrition quick actions">
-    <button class="nutrition-footer-plus" type="button" data-open-footer-actions aria-label="Add nutrition item">+</button>
-    <div class="nutrition-footer-menu" hidden>
-      <button type="button" data-open-food-list data-meal="snack" aria-label="Add Food" title="Add Food"><span class="nutrition-logo nutrition-logo-food"></span></button>
-      <button type="button" data-scan-camera data-meal="snack" aria-label="Scan Food Label" title="Scan Food Label"><span class="nutrition-logo nutrition-logo-scan"></span></button>
-      <button type="button" data-upload-label data-meal="snack" aria-label="Upload Label Photo" title="Upload Label Photo"><span class="nutrition-logo nutrition-logo-upload"></span></button>
-    </div>
-  </nav>
-
-  <section class="nutrition-view nutrition-panel" id="nutritionFoodView" aria-label="Add food">
-    <header class="nutrition-panel-header">
-      <button class="nutrition-round-btn nutrition-back-btn" type="button" data-back-diary aria-label="Back"></button>
-      <div>
-        <h2>Add Food</h2>
-        <span id="nutritionFoodMealLabel">Snack</span>
+{# ---------- Add food: amount ---------- #}
+{% call sheet("foodAmountSheet", t("How much?")) %}
+  <form class="ui-form" id="foodLogForm" action="{{ url_for('add_food_log_entry', client_id=client.id) }}" method="POST" data-no-ajax>
+    {{ csrf() }}
+    <input type="hidden" name="logged_for" value="{{ nutrition_date.isoformat() }}">
+    <input type="hidden" name="food_id" id="logFoodId">
+    <input type="hidden" name="food_name" id="logFoodName">
+    <p class="ui-row__title" id="logFoodTitle"></p>
+    <div class="ui-fields-2">
+      <div class="ui-field">
+        <label class="ui-field__label" for="logGrams">{{ t("Grams") }}</label>
+        <input id="logGrams" class="ui-input" type="number" name="quantity_grams" min="1" step="0.1" inputmode="decimal" required>
       </div>
-      <button class="nutrition-sort-btn" type="button" id="nutritionSortToggle" data-sort="az">A to Z</button>
-    </header>
-    <div class="nutrition-search-field">
-      <span aria-hidden="true"></span>
-      <input type="search" id="nutritionFoodSearch" placeholder="Search saved foods" autocomplete="off">
-    </div>
-    <div class="nutrition-food-tabs" role="tablist">
-      <button class="is-active" type="button" data-food-tab="all">All</button>
-      <button type="button" data-food-tab="recent">Recent</button>
-      <button type="button" data-food-tab="frequent">Frequent</button>
-      <button type="button" data-food-tab="custom">Custom</button>
-    </div>
-    <button type="button" class="nutrition-add-custom-btn" data-open-manual-food>
-      {{ ds_icon("plus", 16) }} Add Custom Food
-    </button>
-    <div>
-      <div class="nutrition-food-results" id="nutritionFoodList">
-        {% for food in foods %}
-          {% set usage = food_usage_stats.get(food.id, {}) %}
-          <button
-            class="nutrition-food-result"
-            type="button"
-            data-food-id="{{ food.id }}"
-            data-food-name="{{ food.name }}{% if food.brand %} - {{ food.brand }}{% endif %}"
-            data-custom="{{ 1 if food.client_id else 0 }}"
-            data-frequency="{{ usage.get('count', 0) }}"
-            data-recent="{{ usage.get('last_used', '') }}"
-            data-search="{{ (food.name ~ ' ' ~ (food.brand or ''))|lower }}"
-            data-calories="{{ food.calories_per_100g }}"
-            data-protein="{{ food.protein_per_100g }}"
-            data-carbs="{{ food.carbs_per_100g }}"
-            data-fat="{{ food.fat_per_100g }}"
-          >
-            <span>
-              <b>{{ food.name }}{% if food.brand %}, {{ food.brand }}{% endif %}</b>
-              <small>{{ food.calories_per_100g|round|int }} kcal / 100g</small>
-            </span>
-            <em>{% if food.client_id %}Custom{% else %}Library{% endif %}</em>
-          </button>
-        {% endfor %}
-      </div>
-      <div class="nutrition-picker-empty" id="nutritionPickerEmpty" hidden>
-        <b id="nutritionPickerEmptyTitle">No saved food matches your search.</b>
-        <span id="nutritionPickerEmptyHint">You can add it manually with calories and macros per 100g.</span>
-        <button type="button" data-open-manual-food>Add Custom Food</button>
-      </div>
-    </div>
-  </section>
-
-  <section class="nutrition-view nutrition-panel" id="nutritionFoodDetailView" aria-label="Log selected food">
-    <header class="nutrition-panel-header">
-      <button class="nutrition-round-btn nutrition-back-btn" type="button" data-open-food-list aria-label="Back"></button>
-      <div>
-        <h2 id="nutritionDetailFoodTitle">Food</h2>
-        <span>Log by grams</span>
-      </div>
-      <span></span>
-    </header>
-    <form id="nutritionLogForm" class="nutrition-detail-form" action="{{ url_for('add_food_log_entry', client_id=client.id) }}" method="POST">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="logged_for" value="{{ nutrition_date.isoformat() }}">
-      <input type="hidden" name="food_id" id="nutritionFoodId">
-      <input type="hidden" name="food_name" id="nutritionFoodName">
-      <label class="nutrition-detail-field">
-        <span>Amount</span>
-        <input type="number" name="quantity_grams" id="nutritionDetailAmount" min="1" step="0.1" placeholder="Enter grams" required>
-        <small>Amount is in grams.</small>
-      </label>
-      <label class="nutrition-detail-field">
-        <span>Group</span>
-        <select name="meal_type" id="nutritionMealType">
-          <option value="breakfast">Breakfast</option>
-          <option value="lunch">Lunch</option>
-          <option value="dinner">Dinner</option>
-          <option value="snack" selected>Snack</option>
+      <div class="ui-field">
+        <label class="ui-field__label" for="logMeal">{{ t("Meal") }}</label>
+        <select id="logMeal" class="ui-select" name="meal_type">
+          {% for key, label in meal_keys %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
         </select>
-      </label>
-      <section class="nutrition-energy-card">
-        <h3>Energy Summary</h3>
-        <div class="nutrition-energy-content">
-          <div class="nutrition-energy-donut" id="nutritionEnergyDonut">
-            <div><b id="nutritionDetailCalories">0</b><span>kcal</span></div>
-          </div>
-          <div class="nutrition-energy-macros">
-            <div class="protein">Protein (<span id="nutritionProteinPercent">0</span>%) - <b id="nutritionDetailProtein">0g</b></div>
-            <div class="carbs">Net Carbs (<span id="nutritionCarbsPercent">0</span>%) - <b id="nutritionDetailCarbs">0g</b></div>
-            <div class="fat">Fat (<span id="nutritionFatPercent">0</span>%) - <b id="nutritionDetailFat">0g</b></div>
-          </div>
-        </div>
-      </section>
-      <button class="nutrition-detail-submit" type="submit">Add to Diary</button>
-    </form>
-  </section>
-
-  <section class="nutrition-view nutrition-panel" id="nutritionReviewView" aria-label="Review scanned food">
-    <header class="nutrition-panel-header">
-      <button class="nutrition-round-btn nutrition-back-btn" type="button" data-back-diary aria-label="Back"></button>
-      <div>
-        <h2 id="nutritionReviewTitle">Review Food</h2>
-        <span id="nutritionReviewSubtitle">Fill missing values, then save</span>
       </div>
-      <span></span>
-    </header>
-    <form class="nutrition-review-form ds-review-form" id="customFoodForm" action="{{ url_for('add_food_item', client_id=client.id) }}" method="POST" autocomplete="off">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="nutrition_date" value="{{ nutrition_date.isoformat() }}">
-
-      <div class="ds-field">
-        <label class="ds-field__label" for="reviewFoodName">Food name</label>
-        <input class="ds-input" id="reviewFoodName" name="name" maxlength="120" value="{{ nutrition_label_draft.get('name', '') }}" required>
-      </div>
-      <div class="ds-field">
-        <label class="ds-field__label" for="reviewFoodBrand">Brand</label>
-        <input class="ds-input" id="reviewFoodBrand" name="brand" maxlength="120" value="{{ nutrition_label_draft.get('brand', '') }}" placeholder="Optional">
-      </div>
-      <input type="hidden" name="serving_label" value="{{ nutrition_label_draft.get('serving_label', '') }}">
-
-      <p class="nutrition-macro-note">Nutrition values are entered per 100g.</p>
-      <div class="nutrition-review-grid">
-        <div class="ds-field">
-          <label class="ds-field__label" for="reviewCalories">Calories</label>
-          <input class="ds-input" id="reviewCalories" type="number" name="calories_per_100g" min="0" step="0.1" placeholder="kcal" value="{{ nutrition_label_draft.get('calories_per_100g', '') }}" required>
-        </div>
-        <div class="ds-field">
-          <label class="ds-field__label" for="reviewProtein">Protein</label>
-          <input class="ds-input" id="reviewProtein" type="number" name="protein_per_100g" min="0" step="0.1" placeholder="g" value="{{ nutrition_label_draft.get('protein_per_100g', '') }}" required>
-        </div>
-        <div class="ds-field">
-          <label class="ds-field__label" for="reviewCarbs">Carbs</label>
-          <input class="ds-input" id="reviewCarbs" type="number" name="carbs_per_100g" min="0" step="0.1" placeholder="g" value="{{ nutrition_label_draft.get('carbs_per_100g', '') }}" required>
-        </div>
-        <div class="ds-field">
-          <label class="ds-field__label" for="reviewFat">Fat</label>
-          <input class="ds-input" id="reviewFat" type="number" name="fat_per_100g" min="0" step="0.1" placeholder="g" value="{{ nutrition_label_draft.get('fat_per_100g', '') }}" required>
-        </div>
-      </div>
-      <div class="nutrition-review-actions">
-        <button class="ds-btn ds-btn--secondary ds-btn--block" type="submit" name="save_action" value="save">Save to Database</button>
-      </div>
-      <section class="nutrition-log-now">
-        <div>
-          <h3>Log it now</h3>
-          <p>Choose a diary group and serving size only if you want this food added to today.</p>
-        </div>
-        <div class="nutrition-save-extra">
-          <div class="ds-field">
-            <label class="ds-field__label" for="nutritionReviewMeal">Group</label>
-            <select class="ds-input" name="log_meal_type" id="nutritionReviewMeal">
-              <option value="breakfast">Breakfast</option>
-              <option value="lunch">Lunch</option>
-              <option value="dinner">Dinner</option>
-              <option value="snack" selected>Snack</option>
-            </select>
-          </div>
-          <div class="ds-field nutrition-review-serving">
-            <label class="ds-field__label" for="reviewServingSize">Serving size</label>
-            <input class="ds-input" id="reviewServingSize" type="number" name="log_quantity_grams" min="1" step="0.1" placeholder="grams to log">
-            <small hidden>Please enter serving size.</small>
-          </div>
-        </div>
-        <button class="ds-btn ds-btn--primary ds-btn--block nutrition-log-now-submit" type="submit" name="save_action" value="save_and_log">Save and Log</button>
-      </section>
-    </form>
-  </section>
-</div>
-
-<div class="nutrition-target-modal" id="nutritionTargetModal" {% if client.daily_calorie_target or is_admin %}hidden{% endif %}>
-  <form id="nutritionTargetModalForm" action="{{ url_for('update_calorie_target', client_id=client.id) }}" method="POST">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="nutrition_date" value="{{ nutrition_date.isoformat() }}">
-    <h3>Set Your Daily Calories</h3>
-    <p>This keeps the rings useful. You can adjust it later with your trainer.</p>
-    <output id="nutritionTargetOutput">{{ client.daily_calorie_target or 2200 }} kcal</output>
-    <input type="range" name="daily_calorie_target" id="nutritionTargetSlider" min="1200" max="5000" step="50" value="{{ client.daily_calorie_target or 2200 }}">
-    <button type="submit">Save Target</button>
+    </div>
+    <div class="ui-macro-preview">
+      <div><b class="num" id="logKcal">0</b><span>kcal</span></div>
+      <div><b class="num" id="logP">0</b><span>{{ t("Protein") }}</span></div>
+      <div><b class="num" id="logC">0</b><span>{{ t("Carbs") }}</span></div>
+      <div><b class="num" id="logF">0</b><span>{{ t("Fat") }}</span></div>
+    </div>
+    {{ button(t("Add to diary"), type="submit", block=True, attrs='id="logSubmit"') }}
   </form>
-</div>
+{% endcall %}
 
-<div class="nutrition-target-modal" id="nutritionAdminTargetModal" hidden>
-  <form id="nutritionAdminTargetForm" action="{{ url_for('update_calorie_target', client_id=client.id) }}" method="POST">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+{# ---------- Custom / scanned food ---------- #}
+{% set draft = nutrition_label_draft %}
+{% call sheet("foodReviewSheet", t("Custom food")) %}
+  <form class="ui-form" id="customFoodForm" action="{{ url_for('add_food_item', client_id=client.id) }}" method="POST" autocomplete="off">
+    {{ csrf() }}
     <input type="hidden" name="nutrition_date" value="{{ nutrition_date.isoformat() }}">
-    <h3>Daily Calories</h3>
-    <output id="nutritionAdminTargetOutput">{{ client.daily_calorie_target or 2200 }} kcal</output>
-    <input type="range" name="daily_calorie_target" id="nutritionAdminTargetSlider" min="1200" max="5000" step="50" value="{{ client.daily_calorie_target or 2200 }}">
-    <button type="submit">Save Target</button>
-    <button type="button" data-close-target>Cancel</button>
+    <input type="hidden" name="serving_label" value="{{ draft.get('serving_label', '') }}">
+    <p class="ui-field__hint" id="reviewHint">{{ t("Enter the values per 100 g from the label.") }}</p>
+    <div class="ui-field">
+      <label class="ui-field__label" for="reviewFoodName">{{ t("Name") }}</label>
+      <input class="ui-input" id="reviewFoodName" name="name" maxlength="120" value="{{ draft.get('name', '') }}" required>
+    </div>
+    <div class="ui-field">
+      <label class="ui-field__label" for="reviewFoodBrand">{{ t("Brand") }}</label>
+      <input class="ui-input" id="reviewFoodBrand" name="brand" maxlength="120" value="{{ draft.get('brand', '') }}" placeholder="{{ t('Optional') }}">
+    </div>
+    <div class="ui-fields-2">
+      {% for key, label, unit in (("calories_per_100g", t("Calories"), "kcal"), ("protein_per_100g", t("Protein"), "g"), ("carbs_per_100g", t("Carbs"), "g"), ("fat_per_100g", t("Fat"), "g")) %}
+        <div class="ui-field">
+          <label class="ui-field__label" for="review_{{ key }}">{{ label }} ({{ unit }})</label>
+          <input class="ui-input" id="review_{{ key }}" type="number" name="{{ key }}" min="0" step="0.1" inputmode="decimal" value="{{ draft.get(key, '') }}" required>
+        </div>
+      {% endfor %}
+    </div>
+    <div class="ui-card ui-card--tint" style="padding:14px">
+      <span class="ui-row__title">{{ t("Also log it now") }}</span>
+      <div class="ui-fields-2">
+        <div class="ui-field">
+          <label class="ui-field__label" for="reviewGrams">{{ t("Grams") }}</label>
+          <input class="ui-input" id="reviewGrams" type="number" name="log_quantity_grams" min="1" step="0.1" inputmode="decimal">
+        </div>
+        <div class="ui-field">
+          <label class="ui-field__label" for="reviewMeal">{{ t("Meal") }}</label>
+          <select class="ui-select" name="log_meal_type" id="reviewMeal">
+            {% for key, label in meal_keys %}<option value="{{ key }}"{% if key == 'snack' %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+    <div class="ui-btnrow">
+      {{ button(t("Save only"), type="submit", variant="secondary", attrs='name="save_action" value="save"') }}
+      {{ button(t("Save and log"), type="submit", attrs='name="save_action" value="save_and_log" id="saveAndLog"') }}
+    </div>
   </form>
-</div>
+{% endcall %}
 
-<form id="nutritionScanForm" action="{{ url_for('scan_food_label_ajax', client_id=client.id) }}" method="POST" enctype="multipart/form-data" hidden>
-  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+{# ---------- Calorie target ---------- #}
+{% call sheet("targetSheet", t("Daily calories"), (None if is_admin else t("This sets the size of your rings. You can change it later with your coach."))) %}
+  <form class="ui-form" action="{{ url_for('update_calorie_target', client_id=client.id) }}" method="POST">
+    {{ csrf() }}
+    <input type="hidden" name="nutrition_date" value="{{ nutrition_date.isoformat() }}">
+    <output class="num ui-target-out" id="targetOut" for="targetSlider">{{ client.daily_calorie_target or 2200 }} kcal</output>
+    <input type="range" class="ui-range" name="daily_calorie_target" id="targetSlider" min="1200" max="5000" step="50" value="{{ client.daily_calorie_target or 2200 }}">
+    {{ button(t("Save"), type="submit", block=True) }}
+  </form>
+{% endcall %}
+
+<form id="scanForm" action="{{ url_for('scan_food_label_ajax', client_id=client.id) }}" method="POST" enctype="multipart/form-data" hidden data-no-ajax>
+  {{ csrf() }}
   <input type="hidden" name="nutrition_date" value="{{ nutrition_date.isoformat() }}">
   <input type="hidden" name="label_name" value="">
   <input type="hidden" name="label_brand" value="">
-  <input id="nutritionCameraInput" type="file" name="label_photo" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" {% if not label_scan_enabled %}disabled{% endif %}>
+  <input id="scanInput" type="file" name="label_photo" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" {% if not label_scan_enabled %}disabled{% endif %}>
 </form>
 
 <script>
   (function () {
-    const nutritionDaySummaryUrl = "{{ url_for('nutrition_day_summary_ajax', client_id=client.id) }}";
-    const views = {
-      diary: document.getElementById("nutritionDiaryView"),
-      food: document.getElementById("nutritionFoodView"),
-      detail: document.getElementById("nutritionFoodDetailView"),
-      review: document.getElementById("nutritionReviewView"),
-    };
-    const mealInput = document.getElementById("nutritionMealType");
-    const reviewMeal = document.getElementById("nutritionReviewMeal");
-    const searchInput = document.getElementById("nutritionFoodSearch");
-    const sortToggle = document.getElementById("nutritionSortToggle");
-    const foodRows = Array.from(document.querySelectorAll(".nutrition-food-result"));
-    const foodIdInput = document.getElementById("nutritionFoodId");
-    const foodNameInput = document.getElementById("nutritionFoodName");
-    const detailTitle = document.getElementById("nutritionDetailFoodTitle");
-    const detailAmount = document.getElementById("nutritionDetailAmount");
-    const detailCalories = document.getElementById("nutritionDetailCalories");
-    const detailProtein = document.getElementById("nutritionDetailProtein");
-    const detailCarbs = document.getElementById("nutritionDetailCarbs");
-    const detailFat = document.getElementById("nutritionDetailFat");
-    const proteinPercent = document.getElementById("nutritionProteinPercent");
-    const carbsPercent = document.getElementById("nutritionCarbsPercent");
-    const fatPercent = document.getElementById("nutritionFatPercent");
-    const energyDonut = document.getElementById("nutritionEnergyDonut");
-    const emptyState = document.getElementById("nutritionPickerEmpty");
-    const cameraInput = document.getElementById("nutritionCameraInput");
-    const scanForm = document.getElementById("nutritionScanForm");
-    const actionFooter = document.querySelector(".nutrition-action-footer");
-    const hubLink = document.querySelector(".nutrition-hub-link");
-    const nutritionApp = document.getElementById("nutritionApp");
-    let activeTab = "all";
+    const root = document.getElementById("nutri");
+    if (!root) return;
+    const T = {{ {
+      "meals": {"breakfast": t("Breakfast"), "lunch": t("Lunch"), "dinner": t("Dinner"), "snack": t("Snack")},
+      "remove": t("Remove this food from the diary?"),
+      "delete": t("Delete"),
+      "of": t("of {n}"),
+      "scanning": t("Reading the label…"),
+      "scan_off": t("Label scanning isn't set up yet."),
+      "custom_title": t("Custom food"),
+      "scan_title": t("Check the label"),
+      "none_found": t("No nutrition label found"),
+      "scan_hint": t("Check the numbers we read, fill in anything missing, then save."),
+      "manual_hint": t("Enter the values per 100 g from the label."),
+      "grams_needed": t("Enter the grams to log it now."),
+      "empty": {"all": t("No food matches your search."), "recent": t("Foods you log will show up here."), "frequent": t("Foods you log often will show up here."), "custom": t("Foods you add yourself show up here.")},
+      "failed": t("Something went wrong. Try again."),
+    }|tojson }};
+    const csrfToken = {{ csrf_token()|tojson }};
+    const deleteUrl = {{ url_for('delete_food_log_entry', client_id=client.id, log_id=999999999)|tojson }};
+    const summaryUrl = {{ url_for('nutrition_day_summary_ajax', client_id=client.id)|tojson }};
+    const logAjaxUrl = {{ url_for('add_food_log_entry_ajax', client_id=client.id)|tojson }};
+    const months = {{ [month_name(1)[:3], month_name(2)[:3], month_name(3)[:3], month_name(4)[:3], month_name(5)[:3], month_name(6)[:3], month_name(7)[:3], month_name(8)[:3], month_name(9)[:3], month_name(10)[:3], month_name(11)[:3], month_name(12)[:3]]|tojson }};
+    const days = {{ [t("Monday"), t("Tuesday"), t("Wednesday"), t("Thursday"), t("Friday"), t("Saturday"), t("Sunday")]|tojson }};
+    const todayIso = {{ nutrition_today.isoformat()|tojson }};
+
+    let activeDate = root.dataset.date;
     let activeMeal = "snack";
-    let selectedFood = null;
-    let activeNutritionDate = "{{ nutrition_date.isoformat() }}";
+    let activeTab = "all";
+    let selected = null;
 
-    document.querySelectorAll(".nutrition-meal-card").forEach(card => {
-      const rail = card.querySelector(".nutrition-meal-action-rail");
-      if (!rail || !nutritionApp) return;
-      rail.dataset.ownerMeal = card.dataset.mealSection || "";
-      nutritionApp.appendChild(rail);
-    });
+    const open = function (id) { document.getElementById(id)?.classList.add("is-open"); };
+    const close = function (id) { document.getElementById(id)?.classList.remove("is-open"); };
+    const fmtInt = function (n) { return Math.round(Number(n) || 0).toLocaleString("en-US"); };
+    const r1 = function (n) { return Math.round((Number(n) || 0) * 10) / 10; };
 
-    function showView(name) {
-      Object.values(views).forEach(view => view?.classList.remove("is-active"));
-      views[name]?.classList.add("is-active");
-      if (actionFooter) actionFooter.hidden = name !== "diary";
-      if (hubLink) hubLink.hidden = name !== "diary";
-      document.querySelectorAll(".nutrition-meal-action-rail").forEach(rail => { rail.hidden = true; });
-      document.querySelectorAll(".nutrition-meal-card").forEach(card => card.classList.remove("nutrition-meal-card-open"));
-      const footerMenu = document.querySelector(".nutrition-footer-menu");
-      if (footerMenu && name !== "diary") footerMenu.hidden = true;
-      window.scrollTo({top: 0, behavior: "smooth"});
+    function toast(text, tone) {
+      document.querySelectorAll(".ui-toast[data-nutri]").forEach(function (el) { el.remove(); });
+      const el = document.createElement("div");
+      el.className = "ui-toast" + (tone === "bad" ? " ui-toast--bad" : "");
+      el.setAttribute("role", "status");
+      el.dataset.nutri = "1";
+      el.textContent = text;
+      root.parentNode.insertBefore(el, root);
+      window.setTimeout(function () { el.remove(); }, 3200);
     }
 
-    function setMeal(meal) {
-      activeMeal = meal || "snack";
-      if (mealInput) mealInput.value = activeMeal;
-      if (reviewMeal) reviewMeal.value = activeMeal;
-      const label = document.getElementById("nutritionFoodMealLabel");
-      if (label) label.textContent = activeMeal.charAt(0).toUpperCase() + activeMeal.slice(1);
+    async function json(resp) {
+      const data = await resp.json().catch(function () { return {}; });
+      if (!resp.ok || !data.success) throw new Error(data.error || T.failed);
+      return data;
     }
 
-    document.querySelectorAll("[data-back-diary]").forEach(button => {
-      button.addEventListener("click", () => showView("diary"));
-    });
-
-    document.querySelectorAll("[data-date-step]").forEach(button => {
-      button.addEventListener("click", function () {
-        const nextDate = addDays(activeNutritionDate, Number(button.dataset.dateStep || 0));
-        loadNutritionDay(nextDate);
-      });
-    });
-
-    function parseIsoDate(isoDate) {
-      const parts = String(isoDate || "").split("-").map(Number);
-      return new Date(parts[0], (parts[1] || 1) - 1, parts[2] || 1);
-    }
-
-    function formatIsoDate(dateValue) {
-      const year = dateValue.getFullYear();
-      const month = String(dateValue.getMonth() + 1).padStart(2, "0");
-      const day = String(dateValue.getDate()).padStart(2, "0");
-      return `${year}-${month}-${day}`;
-    }
-
-    function addDays(isoDate, days) {
-      const dateValue = parseIsoDate(isoDate);
-      dateValue.setDate(dateValue.getDate() + days);
-      return formatIsoDate(dateValue);
-    }
-
-    function syncNutritionDateFields(isoDate) {
-      document.querySelectorAll('input[name="nutrition_date"], input[name="logged_for"]').forEach(input => {
-        input.value = isoDate;
-      });
-    }
-
-    function updateDayHeader(data) {
-      const title = document.getElementById("nutritionDayTitle");
-      const dayDate = document.getElementById("nutritionDayDate");
-      const nextButton = document.querySelector(".nutrition-ring-nav-next");
-      if (title) title.textContent = data.date_label || "";
-      if (dayDate) dayDate.textContent = data.date_display || "";
-      if (nextButton) nextButton.hidden = Boolean(data.is_today);
-    }
-
-    function loadNutritionDay(isoDate) {
-      const url = new URL(nutritionDaySummaryUrl, window.location.origin);
-      url.searchParams.set("nutrition_date", isoDate);
-      fetch(url.toString(), {headers: {"X-Requested-With": "XMLHttpRequest"}})
-        .then(handleJsonResponse)
-        .then(data => {
-          activeNutritionDate = data.nutrition_date || isoDate;
-          syncNutritionDateFields(activeNutritionDate);
-          updateDayHeader(data);
-          updateNutritionSummary(data.nutrition_summary);
-          closeMealActions();
-        })
-        .catch(error => showMessage(error.message || "Could not load that day.", "error"));
-    }
-
-    function closeMealActions(exceptCard) {
-      document.querySelectorAll(".nutrition-meal-card").forEach(card => {
-        if (card !== exceptCard) card.classList.remove("nutrition-meal-card-open");
-      });
-      document.querySelectorAll(".nutrition-meal-action-rail").forEach(rail => {
-        if (!exceptCard || rail.dataset.ownerMeal !== exceptCard.dataset.mealSection) rail.hidden = true;
-      });
-    }
-
-    function getMealRail(card) {
-      if (!card) return null;
-      return document.querySelector(`.nutrition-meal-action-rail[data-owner-meal="${card.dataset.mealSection}"]`);
-    }
-
-    function positionMealRail(button, rail) {
-      if (!button || !rail) return;
-      rail.hidden = false;
-      const buttonRect = button.getBoundingClientRect();
-      const railWidth = rail.offsetWidth || 118;
-      const railHeight = rail.offsetHeight || 118;
-      const margin = 10;
-      const preferredLeft = buttonRect.right + 18;
-      const left = Math.max(margin, Math.min(preferredLeft, window.innerWidth - railWidth - margin));
-      const preferredTop = buttonRect.top - 32;
-      const top = Math.max(margin, Math.min(preferredTop, window.innerHeight - railHeight - margin));
-      rail.style.left = `${left}px`;
-      rail.style.top = `${top}px`;
-    }
-
-    // These are delegated at document/window level, which persist across the
-    // AJAX content-swap layer (ds-components.js re-runs this whole script on
-    // every swap so it can pick up fresh server-rendered data). Guarding them
-    // behind a one-time flag stops duplicate listeners from stacking up each
-    // time this tab is revisited via AJAX nav.
-    if (!window.__dsNutritionGlobalBound) {
-      window.__dsNutritionGlobalBound = true;
-
-      document.addEventListener("click", function (event) {
-        const opener = event.target.closest("[data-open-meal-actions]");
-        if (!opener) {
-          if (!event.target.closest(".nutrition-meal-action-rail")) closeMealActions();
-          return;
-        }
-        event.preventDefault();
-        event.stopPropagation();
-        const card = opener.closest(".nutrition-meal-card");
-        const rail = getMealRail(card);
-        if (!rail) return;
-        const willOpen = rail.hidden;
-        closeMealActions(card);
-        rail.hidden = !willOpen;
-        card.classList.toggle("nutrition-meal-card-open", willOpen);
-        if (willOpen) positionMealRail(opener, rail);
-      });
-
-      window.addEventListener("resize", () => closeMealActions());
-      window.addEventListener("scroll", () => closeMealActions(), {passive: true});
-      document.addEventListener("keydown", event => {
-        if (event.key === "Escape") closeMealActions();
-      });
-    }
-
-    document.querySelectorAll("[data-open-food-list]").forEach(button => {
-      button.addEventListener("click", function () {
-        if (button.dataset.meal) setMeal(button.dataset.meal);
-        const footerMenu = document.querySelector(".nutrition-footer-menu");
-        if (footerMenu) footerMenu.hidden = true;
-        closeMealActions();
-        showView("food");
-        filterFoods();
-        window.setTimeout(() => searchInput?.focus(), 80);
-      });
-    });
-
-    document.querySelector("[data-open-footer-actions]")?.addEventListener("click", function () {
-      const menu = document.querySelector(".nutrition-footer-menu");
-      closeMealActions();
-      if (menu) menu.hidden = !menu.hidden;
-    });
-
-    document.querySelectorAll("[data-open-manual-food]").forEach(button => {
-      button.addEventListener("click", function () {
-        const suggestedName = (searchInput?.value || "").trim();
-        fillReviewForm({
-          name: suggestedName,
-          brand: "",
-          serving_label: "",
-          calories_per_100g: "",
-          protein_per_100g: "",
-          carbs_per_100g: "",
-          fat_per_100g: "",
-        }, "manual");
-        showView("review");
-        window.setTimeout(() => document.querySelector('#customFoodForm input[name="name"]')?.focus(), 80);
-      });
-    });
-
-    function startScan(meal, useCamera) {
-      setMeal(meal);
-      closeMealActions();
-      const footerMenu = document.querySelector(".nutrition-footer-menu");
-      if (footerMenu) footerMenu.hidden = true;
-      if (!cameraInput || cameraInput.disabled) {
-        showMessage("Label scanning is not configured yet.", "error");
-        return;
+    // ----- Rendering the day -----
+    function setRing(summary) {
+      // Same maths as the kcal_ring macro: filled length = calories / goal, split by macro calories.
+      const ringEl = root.querySelector("#nutriRing [data-kring]");
+      const label = root.querySelector("#nutriRing .ui-ring__label");
+      if (ringEl) {
+        const circ = Number(ringEl.dataset.circ);
+        const tot = summary.totals || {};
+        const cal = Number(tot.calories) || 0, goal = Number(summary.goal) || 0;
+        const frac = goal ? Math.min(cal / goal, 1) : (cal > 0 ? 1 : 0);
+        const parts = { protein: (Number(tot.protein) || 0) * 4, carbs: (Number(tot.carbs) || 0) * 4, fat: (Number(tot.fat) || 0) * 9 };
+        const ksum = parts.protein + parts.carbs + parts.fat;
+        let start = 0;
+        ["protein", "carbs", "fat"].forEach(function (key) {
+          const seg = ksum ? circ * frac * parts[key] / ksum : 0;
+          const el = ringEl.querySelector('[data-seg="' + key + '"]');
+          if (el) {
+            el.setAttribute("stroke-dasharray", seg + " " + circ);
+            el.setAttribute("stroke-dashoffset", String(-start));
+          }
+          start += seg;
+        });
+        ringEl.classList.toggle("is-over", Boolean(goal && cal > goal));
       }
-      if (useCamera) cameraInput.setAttribute("capture", "environment");
-      else cameraInput.removeAttribute("capture");
-      cameraInput.value = "";
-      cameraInput.click();
-    }
-
-    document.querySelectorAll("[data-scan-camera]").forEach(button => {
-      button.addEventListener("click", () => startScan(button.dataset.meal, true));
-    });
-    document.querySelectorAll("[data-upload-label]").forEach(button => {
-      button.addEventListener("click", () => startScan(button.dataset.meal, false));
-    });
-
-    cameraInput?.addEventListener("change", function () {
-      if (!cameraInput.files || !cameraInput.files[0]) return;
-      const formData = new FormData(scanForm);
-      showMessage("Scanning label...", "success");
-      fetch(scanForm.action, {
-        method: "POST",
-        body: formData,
-        headers: {"X-Requested-With": "XMLHttpRequest"}
-      })
-      .then(handleJsonResponse)
-      .then(data => {
-        fillReviewForm(data.draft || {}, data.label_found === false ? "missing-label" : "scan");
-        showView("review");
-        showMessage(data.message || "Label scanned.", data.label_found === false ? "error" : "success");
-      })
-      .catch(error => showMessage(error.message || "Could not scan that image.", "error"));
-    });
-
-    function fillReviewForm(draft, mode) {
-      const form = document.getElementById("customFoodForm");
-      if (!form) return;
-      ["name", "brand", "serving_label", "calories_per_100g", "protein_per_100g", "carbs_per_100g", "fat_per_100g"].forEach(name => {
-        const input = form.elements[name];
-        if (input) input.value = draft[name] || "";
-      });
-      if (reviewMeal) reviewMeal.value = activeMeal;
-      const title = document.getElementById("nutritionReviewTitle");
-      const subtitle = document.getElementById("nutritionReviewSubtitle");
-      if (title) {
-        title.textContent = mode === "manual"
-          ? "Custom Food"
-          : mode === "missing-label"
-            ? "No Nutrition Label Found"
-            : "Review Food";
+      if (label) {
+        label.querySelector("b").textContent = fmtInt(summary.totals.calories);
+        const span = label.querySelector("span");
+        if (span) span.textContent = summary.goal ? T.of.replace("{n}", fmtInt(summary.goal)) : "kcal";
       }
-      if (subtitle) {
-        subtitle.textContent = mode === "manual" || mode === "missing-label"
-          ? "Enter macros per 100g, then save"
-          : "Fill missing values, then save";
-      }
-    }
-
-    function rowMatchesTab(row) {
-      if (activeTab === "recent") return Boolean(row.dataset.recent);
-      if (activeTab === "frequent") return Number(row.dataset.frequency || 0) > 0;
-      if (activeTab === "custom") return row.dataset.custom === "1";
-      return true;
-    }
-
-    function sortRows(rows) {
-      const sortMode = sortToggle?.dataset.sort || "az";
-      rows.sort((a, b) => {
-        if (sortMode === "recent") return (b.dataset.recent || "").localeCompare(a.dataset.recent || "");
-        if (sortMode === "frequent") return Number(b.dataset.frequency || 0) - Number(a.dataset.frequency || 0);
-        return (a.dataset.foodName || "").localeCompare(b.dataset.foodName || "");
+      [["protein", summary.protein_goal], ["carbs", summary.carbs_goal], ["fat", summary.fat_goal]].forEach(function (pair) {
+        const el = root.querySelector('[data-macro="' + pair[0] + '"]');
+        if (!el) return;
+        const val = Number(summary.totals[pair[0]]) || 0, goal = Number(pair[1]) || 0;
+        el.querySelector("[data-val]").textContent = r1(val);
+        el.querySelector("[data-goal]").textContent = goal ? Math.round(goal) : "–";
+        el.querySelector(".ui-bar").classList.toggle("ui-bar--over", Boolean(goal && val > goal));
+        el.querySelector(".ui-bar i").style.width = (goal ? Math.min(val / goal * 100, 100) : 0) + "%";
       });
-      const list = document.getElementById("nutritionFoodList");
-      rows.forEach(row => list?.appendChild(row));
+      const status = document.getElementById("nutriStatus");
+      if (status && summary.status) status.textContent = summary.status;
     }
 
-    const emptyTitleEl = document.getElementById("nutritionPickerEmptyTitle");
-    const emptyHintEl = document.getElementById("nutritionPickerEmptyHint");
-    const emptyCopy = {
-      recent: ["No recently logged foods yet.", "Foods you log will show up here for quick re-adding."],
-      frequent: ["No frequently logged foods yet.", "Foods you log often will show up here."],
-      custom: ["No custom foods yet.", "Add one with calories and macros per 100g."],
-      all: ["No saved food matches your search.", "You can add it manually with calories and macros per 100g."],
-    };
-
-    function filterFoods() {
-      const query = (searchInput?.value || "").trim().toLowerCase();
-      const visibleRows = [];
-      foodRows.forEach(row => {
-        const visible = rowMatchesTab(row) && (!query || (row.dataset.search || "").includes(query));
-        row.hidden = !visible;
-        if (visible) visibleRows.push(row);
-      });
-      sortRows(visibleRows);
-      if (emptyState) emptyState.hidden = visibleRows.length > 0;
-      if (!visibleRows.length) {
-        const copy = (query && emptyCopy[activeTab] === emptyCopy.custom) ? emptyCopy.all : (emptyCopy[activeTab] || emptyCopy.all);
-        if (emptyTitleEl) emptyTitleEl.textContent = copy[0];
-        if (emptyHintEl) emptyHintEl.textContent = copy[1];
-      }
-    }
-
-    document.querySelectorAll("[data-food-tab]").forEach(tab => {
-      tab.addEventListener("click", function () {
-        document.querySelectorAll("[data-food-tab]").forEach(item => item.classList.remove("is-active"));
-        tab.classList.add("is-active");
-        activeTab = tab.dataset.foodTab || "all";
-        if (sortToggle) {
-          sortToggle.dataset.sort = activeTab === "recent" ? "recent" : activeTab === "frequent" ? "frequent" : "az";
-          sortToggle.textContent = activeTab === "recent" ? "Recent" : activeTab === "frequent" ? "Frequent" : "A to Z";
-        }
-        filterFoods();
-      });
-    });
-    searchInput?.addEventListener("input", filterFoods);
-    sortToggle?.addEventListener("click", function () {
-      const current = sortToggle.dataset.sort || "az";
-      const next = current === "az" ? "recent" : current === "recent" ? "frequent" : "az";
-      sortToggle.dataset.sort = next;
-      sortToggle.textContent = next === "az" ? "A to Z" : next === "recent" ? "Recent" : "Frequent";
-      filterFoods();
-    });
-
-    foodRows.forEach(row => {
-      row.addEventListener("click", function () {
-        foodRows.forEach(item => item.classList.remove("is-selected"));
-        row.classList.add("is-selected");
-        selectedFood = {
-          id: row.dataset.foodId || "",
-          name: row.dataset.foodName || "",
-          calories: Number(row.dataset.calories || 0),
-          protein: Number(row.dataset.protein || 0),
-          carbs: Number(row.dataset.carbs || 0),
-          fat: Number(row.dataset.fat || 0),
-        };
-        if (foodIdInput) foodIdInput.value = row.dataset.foodId || "";
-        if (foodNameInput) foodNameInput.value = row.dataset.foodName || "";
-        if (detailTitle) detailTitle.textContent = row.dataset.foodName || "Food";
-        if (detailAmount) detailAmount.value = "";
-        updateDetailSummary();
-        showView("detail");
-      });
-    });
-
-    detailAmount?.addEventListener("input", updateDetailSummary);
-
-    function updateDetailSummary() {
-      const grams = Number(detailAmount?.value || 0);
-      const factor = grams > 0 ? grams / 100 : 0;
-      const protein = selectedFood ? selectedFood.protein * factor : 0;
-      const carbs = selectedFood ? selectedFood.carbs * factor : 0;
-      const fat = selectedFood ? selectedFood.fat * factor : 0;
-      const calories = selectedFood ? selectedFood.calories * factor : 0;
-      const macroCalories = protein * 4 + carbs * 4 + fat * 9;
-      const proteinPct = macroCalories ? Math.round((protein * 4 / macroCalories) * 100) : 0;
-      const carbsPct = macroCalories ? Math.round((carbs * 4 / macroCalories) * 100) : 0;
-      const fatPct = macroCalories ? Math.max(0, 100 - proteinPct - carbsPct) : 0;
-      if (detailCalories) detailCalories.textContent = Math.round(calories);
-      if (detailProtein) detailProtein.textContent = `${roundMacro(protein)}g`;
-      if (detailCarbs) detailCarbs.textContent = `${roundMacro(carbs)}g`;
-      if (detailFat) detailFat.textContent = `${roundMacro(fat)}g`;
-      if (proteinPercent) proteinPercent.textContent = proteinPct;
-      if (carbsPercent) carbsPercent.textContent = carbsPct;
-      if (fatPercent) fatPercent.textContent = fatPct;
-      if (energyDonut) {
-        energyDonut.style.setProperty("--protein-slice", proteinPct);
-        energyDonut.style.setProperty("--carbs-slice", proteinPct + carbsPct);
-      }
-    }
-
-    function roundMacro(value) {
-      return Math.round(value * 10) / 10;
-    }
-
-    document.getElementById("nutritionLogForm")?.addEventListener("submit", function (event) {
-      event.preventDefault();
-      const form = event.currentTarget;
-      const formData = new FormData(form);
-      fetch("{{ url_for('add_food_log_entry_ajax', client_id=client.id) }}", {
-        method: "POST",
-        body: formData,
-        headers: {"X-Requested-With": "XMLHttpRequest"}
-      })
-      .then(handleJsonResponse)
-      .then(data => {
-        updateNutritionSummary(data.nutrition_summary);
-        form.reset();
-        foodRows.forEach(row => row.classList.remove("is-selected"));
-        showView("diary");
-        showMessage(data.message, "success");
-      })
-      .catch(error => showMessage(error.message || "Could not log food.", "error"));
-    });
-
-    document.getElementById("customFoodForm")?.addEventListener("submit", function (event) {
-      const submitter = event.submitter;
-      const quantity = event.currentTarget.elements["log_quantity_grams"];
-      const error = event.currentTarget.querySelector(".nutrition-review-serving small");
-      if (!submitter || submitter.value !== "save_and_log") return;
-      if (quantity && !quantity.value) {
-        event.preventDefault();
-        quantity.classList.add("nutrition-input-error");
-        if (error) error.hidden = false;
-        quantity.focus();
-      }
-    });
-    document.querySelector('#customFoodForm input[name="log_quantity_grams"]')?.addEventListener("input", function (event) {
-      event.target.classList.remove("nutrition-input-error");
-      const error = document.querySelector(".nutrition-review-serving small");
-      if (error) error.hidden = true;
-    });
-
-    function handleJsonResponse(response) {
-      return response.json().catch(() => {
-        throw new Error("Unexpected server response.");
-      }).then(data => {
-        if (!response.ok || !data.success) throw new Error(data.error || "Something went wrong.");
-        return data;
-      });
-    }
-
-    function setRing(name, current, goal) {
-      const ring = document.querySelector(`[data-ring="${name}"]`);
-      if (!ring) return;
-      const ratio = goal ? Math.min(current / goal * 100, 100) : 0;
-      ring.style.setProperty("--ring-progress", ratio);
-      const rawRatio = goal ? (Number(current || 0) / Number(goal || 1)) * 100 : 0;
-      if (name === "energy") {
-        const isOver = Boolean(goal && Number(current || 0) > Number(goal || 0));
-        ring.classList.toggle("nutrition-calorie-ring-over", isOver);
-        ring.classList.toggle("nutrition-calorie-ring-warn", !isOver && rawRatio >= 85);
-      } else {
-        const isOverGoal = Boolean(goal && rawRatio >= 100);
-        const overPct = isOverGoal ? Math.min(((rawRatio - 100) / 20) * 100, 100) : 0;
-        ring.classList.toggle("is-over-goal", isOverGoal);
-        ring.style.setProperty("--over-pct", overPct + "%");
-      }
-      const currentEl = ring.querySelector(".nutrition-ring-current");
-      const goalEl = ring.querySelector(".nutrition-ring-goal");
-      if (currentEl) currentEl.textContent = name === "energy" ? Math.round(current) : current;
-      if (goalEl) goalEl.textContent = goal || 0;
-    }
-
-    function updateNutritionSummary(summary) {
-      setRing("energy", summary.totals.calories, summary.goal || 0);
-      setRing("protein", summary.totals.protein, summary.protein_goal || 0);
-      setRing("carbs", summary.totals.carbs, summary.carbs_goal || 0);
-      setRing("fat", summary.totals.fat, summary.fat_goal || 0);
-      updateMeals(summary.meal_sections || []);
-    }
-
-    function updateMeals(mealSections) {
-      const mealMap = new Map(mealSections.map(section => [section.key, section]));
-      document.querySelectorAll("[data-meal-section]").forEach(card => {
-        const meal = mealMap.get(card.dataset.mealSection);
-        const kcal = card.querySelector(".nutrition-meal-top span");
-        const entries = card.querySelector(".nutrition-meal-entries");
-        if (kcal) kcal.textContent = `${Math.round(meal ? meal.calories : 0)} kcal`;
-        if (!entries) return;
-        entries.textContent = "";
-        if (!meal || !meal.items.length) {
-          const p = document.createElement("p");
-          p.textContent = "No foods logged yet.";
-          entries.appendChild(p);
-          return;
-        }
-        meal.items.forEach(item => {
+    function renderMeals(sections) {
+      const map = {};
+      (sections || []).forEach(function (s) { map[s.key] = s; });
+      root.querySelectorAll("[data-meal-section]").forEach(function (card) {
+        const meal = map[card.dataset.mealSection];
+        card.querySelector("[data-meal-kcal]").textContent = fmtInt(meal ? meal.calories : 0) + " kcal";
+        const list = card.querySelector("[data-meal-items]");
+        list.textContent = "";
+        (meal ? meal.items : []).forEach(function (item) {
           const row = document.createElement("div");
-          row.className = "nutrition-entry-row";
-          const details = document.createElement("div");
-          const name = document.createElement("b");
-          const grams = document.createElement("span");
-          name.textContent = item.food_name || "Food";
-          grams.textContent = `${item.quantity_grams}g`;
-          details.append(name, grams);
-
-          const meta = document.createElement("div");
-          const calories = document.createElement("b");
-          calories.textContent = `${item.calories} kcal`;
+          row.className = "ui-row";
+          const main = document.createElement("div");
+          main.className = "ui-row__main";
+          const name = document.createElement("span"); name.className = "ui-row__title"; name.textContent = item.food_name;
+          const grams = document.createElement("span"); grams.className = "ui-row__sub"; grams.textContent = item.quantity_grams + " g";
+          main.append(name, grams);
+          const kcal = document.createElement("span"); kcal.className = "num"; kcal.style.fontSize = "16px"; kcal.textContent = fmtInt(item.calories) + " kcal";
           const form = document.createElement("form");
-          form.className = "nutrition-delete-form";
-          form.method = "POST";
-          form.action = `/client/{{ client.id }}/nutrition/logs/delete/${item.id}`;
-          form.setAttribute("data-ds-confirm", "Delete this logged food?");
-          const token = document.createElement("input");
-          token.type = "hidden";
-          token.name = "csrf_token";
-          token.value = "{{ csrf_token() }}";
-          const button = document.createElement("button");
-          button.type = "submit";
-          button.textContent = "Delete";
-          form.append(token, button);
-          meta.append(calories, form);
-          row.append(details, meta);
-          entries.appendChild(row);
+          form.method = "POST"; form.action = deleteUrl.replace("999999999", item.id);
+          form.setAttribute("data-ds-confirm", T.remove);
+          const tok = document.createElement("input"); tok.type = "hidden"; tok.name = "csrf_token"; tok.value = csrfToken;
+          const btn = document.createElement("button"); btn.type = "submit"; btn.className = "ui-meal__del"; btn.setAttribute("aria-label", T.delete);
+          btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+          form.append(tok, btn);
+          row.append(main, kcal, form);
+          list.appendChild(row);
         });
       });
     }
 
-    function bindTargetModal(modalId, sliderId, outputId) {
-      const modal = document.getElementById(modalId);
-      const slider = document.getElementById(sliderId);
-      const output = document.getElementById(outputId);
-      if (!modal || !slider || !output) return;
-      const sync = () => { output.textContent = `${slider.value} kcal`; };
-      slider.addEventListener("input", sync);
-      sync();
-    }
-    bindTargetModal("nutritionTargetModal", "nutritionTargetSlider", "nutritionTargetOutput");
-    bindTargetModal("nutritionAdminTargetModal", "nutritionAdminTargetSlider", "nutritionAdminTargetOutput");
-    document.querySelector("[data-open-target]")?.addEventListener("click", function () {
-      document.getElementById("nutritionAdminTargetModal").hidden = false;
-    });
-    document.querySelector("[data-close-target]")?.addEventListener("click", function () {
-      document.getElementById("nutritionAdminTargetModal").hidden = true;
-    });
-
-    function showMessage(message, type) {
-      document.querySelectorAll(".nutrition-message").forEach(msg => msg.remove());
-      const messageDiv = document.createElement("div");
-      messageDiv.className = `nutrition-message nutrition-message-${type}`;
-      messageDiv.textContent = message;
-      const container = document.querySelector(".container");
-      if (container) {
-        container.insertBefore(messageDiv, container.firstChild);
-        setTimeout(() => {
-          messageDiv.classList.add("nutrition-message-hide");
-          messageDiv.addEventListener("animationend", () => messageDiv.remove(), {once: true});
-        }, 1800);
-      }
+    function setDate(iso, label) {
+      activeDate = iso;
+      document.querySelectorAll('input[name="nutrition_date"], input[name="logged_for"]').forEach(function (i) { i.value = iso; });
+      const d = new Date(iso + "T12:00:00");
+      document.getElementById("nutriDayTitle").textContent = label || "";
+      document.getElementById("nutriDayDate").textContent = days[(d.getDay() + 6) % 7] + ", " + d.getDate() + " " + months[d.getMonth()];
+      const next = root.querySelector('[data-day-step="1"]');
+      if (next) next.disabled = iso >= todayIso;
     }
 
-    window.setTimeout(() => {
-      document.querySelectorAll(".nutrition-message-inline").forEach(message => {
-        message.classList.add("nutrition-message-hide");
-        message.addEventListener("animationend", () => message.remove(), {once: true});
+    root.querySelectorAll("[data-day-step]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const d = new Date(activeDate + "T12:00:00");
+        d.setDate(d.getDate() + Number(btn.dataset.dayStep));
+        const iso = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+        const url = new URL(summaryUrl, window.location.origin);
+        url.searchParams.set("nutrition_date", iso);
+        fetch(url.toString(), { headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" })
+          .then(json)
+          .then(function (data) {
+            setDate(data.nutrition_date || iso, data.date_label);
+            setRing(data.nutrition_summary);
+            renderMeals(data.nutrition_summary.meal_sections);
+          })
+          .catch(function (e) { toast(e.message, "bad"); });
       });
-    }, 1800);
+    });
 
-    filterFoods();
-    {% if nutrition_label_draft.get('ocr_text') %}
-      showView("review");
-    {% endif %}
+    // ----- Food picker -----
+    const search = document.getElementById("foodSearch");
+    const list = document.getElementById("foodList");
+    const rows = Array.from(list.querySelectorAll("[data-food]"));
+    const empty = document.getElementById("foodEmpty");
+
+    function filter() {
+      const q = (search.value || "").trim().toLowerCase();
+      const visible = rows.filter(function (row) {
+        let ok = true;
+        if (activeTab === "recent") ok = Boolean(row.dataset.recent);
+        else if (activeTab === "frequent") ok = Number(row.dataset.frequency) > 0;
+        else if (activeTab === "custom") ok = row.dataset.custom === "1";
+        ok = ok && (!q || row.dataset.search.indexOf(q) !== -1);
+        row.hidden = !ok;
+        return ok;
+      });
+      visible.sort(function (a, b) {
+        if (activeTab === "recent") return (b.dataset.recent || "").localeCompare(a.dataset.recent || "");
+        if (activeTab === "frequent") return Number(b.dataset.frequency) - Number(a.dataset.frequency);
+        return a.dataset.name.localeCompare(b.dataset.name);
+      }).forEach(function (row) { list.appendChild(row); });
+      empty.hidden = visible.length > 0;
+      document.getElementById("foodEmptyText").textContent = q ? T.empty.all : (T.empty[activeTab] || T.empty.all);
+    }
+    search.addEventListener("input", filter);
+    document.querySelectorAll("[data-food-tab]").forEach(function (tab) {
+      tab.addEventListener("click", function (e) {
+        e.preventDefault();
+        document.querySelectorAll("[data-food-tab]").forEach(function (x) { x.classList.toggle("is-active", x === tab); });
+        activeTab = tab.dataset.foodTab;
+        filter();
+      });
+    });
+
+    root.querySelectorAll("[data-add-food]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        activeMeal = btn.dataset.addFood;
+        document.getElementById("foodPickMeal").textContent = T.meals[activeMeal];
+        search.value = "";
+        filter();
+        open("foodPickSheet");
+      });
+    });
+
+    // ----- Amount + log -----
+    const grams = document.getElementById("logGrams");
+    function preview() {
+      if (!selected) return;
+      const f = (Number(grams.value) || 0) / 100;
+      document.getElementById("logKcal").textContent = fmtInt(selected.kcal * f);
+      document.getElementById("logP").textContent = r1(selected.p * f);
+      document.getElementById("logC").textContent = r1(selected.c * f);
+      document.getElementById("logF").textContent = r1(selected.f * f);
+    }
+    grams.addEventListener("input", preview);
+    rows.forEach(function (row) {
+      row.addEventListener("click", function () {
+        selected = { kcal: Number(row.dataset.kcal), p: Number(row.dataset.protein), c: Number(row.dataset.carbs), f: Number(row.dataset.fat) };
+        document.getElementById("logFoodId").value = row.dataset.id;
+        document.getElementById("logFoodName").value = row.dataset.name;
+        document.getElementById("logFoodTitle").textContent = row.dataset.name;
+        document.getElementById("logMeal").value = activeMeal;
+        grams.value = "";
+        preview();
+        close("foodPickSheet");
+        open("foodAmountSheet");
+        window.setTimeout(function () { grams.focus(); }, 250);
+      });
+    });
+    document.getElementById("foodLogForm").addEventListener("submit", function (e) {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const submit = document.getElementById("logSubmit");
+      submit.disabled = true;
+      fetch(logAjaxUrl, { method: "POST", body: new FormData(form), headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" })
+        .then(json)
+        .then(function (data) {
+          setRing(data.nutrition_summary);
+          renderMeals(data.nutrition_summary.meal_sections);
+          close("foodAmountSheet");
+          toast(data.message);
+        })
+        .catch(function (err) { toast(err.message, "bad"); })
+        .finally(function () { submit.disabled = false; });
+    });
+
+    // ----- Custom food / scanning -----
+    const review = document.getElementById("customFoodForm");
+    function fillReview(draft, mode) {
+      ["name", "brand", "serving_label", "calories_per_100g", "protein_per_100g", "carbs_per_100g", "fat_per_100g"].forEach(function (k) {
+        if (review.elements[k]) review.elements[k].value = draft[k] || "";
+      });
+      document.getElementById("reviewMeal").value = activeMeal;
+      document.getElementById("foodReviewSheet-title").textContent = mode === "manual" ? T.custom_title : (mode === "missing" ? T.none_found : T.scan_title);
+      document.getElementById("reviewHint").textContent = mode === "scan" ? T.scan_hint : T.manual_hint;
+    }
+    document.querySelectorAll("[data-manual-food]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        fillReview({ name: (search.value || "").trim() }, "manual");
+        close("foodPickSheet");
+        open("foodReviewSheet");
+      });
+    });
+    document.getElementById("saveAndLog").addEventListener("click", function (e) {
+      const g = document.getElementById("reviewGrams");
+      if (!g.value) { e.preventDefault(); g.focus(); toast(T.grams_needed, "bad"); }
+    });
+
+    const scanInput = document.getElementById("scanInput");
+    const scanForm = document.getElementById("scanForm");
+    document.querySelectorAll("[data-scan]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (!scanInput || scanInput.disabled) { toast(T.scan_off, "bad"); return; }
+        if (btn.dataset.scan === "camera") scanInput.setAttribute("capture", "environment"); else scanInput.removeAttribute("capture");
+        scanInput.value = "";
+        scanInput.click();
+      });
+    });
+    scanInput && scanInput.addEventListener("change", function () {
+      if (!scanInput.files || !scanInput.files[0]) return;
+      close("foodPickSheet");
+      toast(T.scanning);
+      fetch(scanForm.action, { method: "POST", body: new FormData(scanForm), headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" })
+        .then(json)
+        .then(function (data) {
+          fillReview(data.draft || {}, data.label_found === false ? "missing" : "scan");
+          open("foodReviewSheet");
+          if (data.message) toast(data.message, data.label_found === false ? "bad" : "good");
+        })
+        .catch(function (err) { toast(err.message, "bad"); });
+    });
+
+    // ----- Target slider -----
+    const slider = document.getElementById("targetSlider");
+    const out = document.getElementById("targetOut");
+    if (slider && out) slider.addEventListener("input", function () { out.textContent = slider.value + " kcal"; });
+
+    filter();
+    {% if not client.daily_calorie_target and not is_admin %}open("targetSheet");{% endif %}
+    {% if draft.get('ocr_text') or draft.get('name') %}open("foodReviewSheet");{% endif %}
   })();
 </script>

@@ -1,410 +1,318 @@
-{% from "components.html" import ds_card, ds_button, ds_input, ds_badge, ds_modal, ds_icon %}
+{% from "ui.html" import icon, button, sheet, csrf %}
+{% set measure_fields = [
+  ("weight", t("Weight"), "kg"), ("chest", t("Chest"), "cm"), ("waist", t("Waist"), "cm"),
+  ("stomach", t("Stomach"), "cm"), ("glutes", t("Glutes"), "cm"),
+  ("arm_left", t("Arm left"), "cm"), ("arm_right", t("Arm right"), "cm"),
+  ("quad_left", t("Thigh left"), "cm"), ("quad_right", t("Thigh right"), "cm"),
+  ("calf_left", t("Calf left"), "cm"), ("calf_right", t("Calf right"), "cm"),
+] %}
 
-{% call ds_modal("addMeasurementModal", "Add Body Measurements") %}
-  <form id="statsEntryForm" action="{{ url_for('add_measurement', client_id=client.id) }}" method="POST">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="ds-grid-2">
-      <input class="ds-input" name="weight" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Weight (kg)" style="margin-bottom:var(--ds-space-3);">
-      <input class="ds-input" name="chest" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Chest (cm)" style="margin-bottom:var(--ds-space-3);">
-      <input class="ds-input" name="waist" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Waist (cm)" style="margin-bottom:var(--ds-space-3);">
-      <input class="ds-input" name="stomach" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Stomach (cm)" style="margin-bottom:var(--ds-space-3);">
-      <input class="ds-input" name="glutes" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Glutes (cm)" style="margin-bottom:var(--ds-space-3);">
-      <input class="ds-input" name="arm_left" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Arm Left (cm)" style="margin-bottom:var(--ds-space-3);">
-      <input class="ds-input" name="arm_right" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Arm Right (cm)" style="margin-bottom:var(--ds-space-3);">
-      <input class="ds-input" name="quad_left" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Quad Left (cm)" style="margin-bottom:var(--ds-space-3);">
-      <input class="ds-input" name="quad_right" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Quad Right (cm)" style="margin-bottom:var(--ds-space-3);">
-      <input class="ds-input" name="calf_left" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Calf Left (cm)" style="margin-bottom:var(--ds-space-3);">
-      <input class="ds-input" name="calf_right" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Calf Right (cm)" style="margin-bottom:var(--ds-space-3);">
-    </div>
-    {{ ds_button("Save Measurements", type="submit", block=True) }}
-  </form>
-{% endcall %}
-
-{% call ds_card() %}
-  <div class="ds-section-head">
-    <h3 class="ds-card__title">Progress Photos</h3>
-    {{ ds_button("Upload", icon="camera", size="sm", attrs='data-ds-modal-open="uploadPhotoModal"') }}
+{# ---------- Weight ---------- #}
+<section class="ui-card" aria-labelledby="weightTitle">
+  <div class="ui-card__head">
+    <span class="ui-label" id="weightTitle">{{ t("Weight") }}</span>
+    {{ button(t("Log"), size="sm", icon_name="plus", attrs='data-ds-modal-open="addWeightSheet"') }}
   </div>
-
-  {% if photos %}
-    <div class="ds-photo-grid">
-      {% for p in photos %}
-        <div class="ds-card ds-photo-card">
-          <img src="{{ url_for('static', filename='uploads/progress/' ~ p.file_name) }}" alt="Progress photo">
-          <div class="ds-field__hint" style="margin-top:var(--ds-space-2);">{{ p.created_at.strftime("%d/%m/%Y %H:%M") }}</div>
-          {% if is_admin %}
-            <form action="{{ url_for('delete_progress_photo', client_id=client.id, photo_id=p.id) }}" method="POST" style="margin-top:var(--ds-space-2);" data-ds-confirm="Delete this progress photo?">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              {{ ds_button("Delete", type="submit", variant="danger", size="sm") }}
-            </form>
-          {% endif %}
-        </div>
-      {% endfor %}
-    </div>
-  {% else %}
-    <div class="ds-empty-icon">
-      {{ ds_icon("camera", 32) }}
-      <span>No progress photos yet.</span>
-    </div>
-  {% endif %}
-{% endcall %}
-
-{% call ds_modal("uploadPhotoModal", "Upload Progress Photo") %}
-  <form id="progressPhotoForm" action="{{ url_for('upload_progress_photo', client_id=client.id) }}" method="POST" enctype="multipart/form-data">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input class="nutrition-file-input" id="progressPhotoFile" type="file" name="photo" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" required>
-    <div class="ds-file-picker">
-      {{ ds_button("Choose from Gallery", variant="secondary", size="sm", attrs='id="chooseProgressPhoto"') }}
-      {{ ds_button("Use Camera", variant="secondary", size="sm", attrs='id="takeProgressPhoto"') }}
-    </div>
-    <div class="ds-file-name" id="progressPhotoFileName" style="margin-bottom:var(--ds-space-2);">No photo selected</div>
-    <div class="ds-field__hint" style="margin-bottom:var(--ds-space-3);">JPG, PNG, or WEBP. Max 8 MB.</div>
-    {{ ds_button("Upload Photo", type="submit", block=True, attrs='id="progressPhotoSubmit"') }}
-  </form>
-{% endcall %}
-
-<script>
-  (function () {
-    const form = document.getElementById("progressPhotoForm");
-    const fileInput = document.getElementById("progressPhotoFile");
-    const chooseButton = document.getElementById("chooseProgressPhoto");
-    const cameraButton = document.getElementById("takeProgressPhoto");
-    const fileName = document.getElementById("progressPhotoFileName");
-    const submitButton = document.getElementById("progressPhotoSubmit");
-    if (!form || !fileInput || !chooseButton || !cameraButton || !fileName || !submitButton) return;
-
-    function openPicker(useCamera) {
-      if (useCamera) {
-        fileInput.setAttribute("capture", "environment");
-      } else {
-        fileInput.removeAttribute("capture");
-      }
-      fileInput.click();
-    }
-
-    chooseButton.addEventListener("click", function () { openPicker(false); });
-    cameraButton.addEventListener("click", function () { openPicker(true); });
-    fileInput.addEventListener("change", function () {
-      const file = fileInput.files && fileInput.files[0];
-      fileName.textContent = file ? file.name : "No photo selected";
-    });
-    form.addEventListener("submit", function () {
-      submitButton.disabled = true;
-      submitButton.textContent = "Uploading...";
-    });
-  })();
-</script>
-
-{% call ds_card() %}
-  <div class="ds-section-head">
-    <h3 class="ds-card__title">Weight Progress</h3>
-    {{ ds_button("Add", icon="plus", size="sm", attrs='data-ds-modal-open="addMeasurementModal"') }}
-  </div>
-  <p class="ds-field__hint" style="margin-top:calc(var(--ds-space-2) * -1); margin-bottom:var(--ds-space-3);">
-    Graph updates automatically when you add a new measurement.
-  </p>
-
-<div id="weightChart"
-     data-points="{{ weight_chart_points|e }}"
-     style="width:100%; overflow:auto;">
-  <!-- JS will render an SVG chart here -->
-</div>
-
-  <div class="ds-field__hint" style="margin-top:var(--ds-space-3);">
-    {% if weight_latest %}
-      Latest weight: <b>{{ weight_latest.weight }}</b> kg ({{ weight_latest.date.strftime("%d/%m/%Y") }})
-    {% else %}
-      No weight entries yet.
-    {% endif %}
-  </div>
-{% endcall %}
-
-{% call ds_card(title="Weight History") %}
-  {% if weight_history_display %}
-    <div class="ds-item-list">
-      {% for m in weight_history_display %}
-        <div class="ds-item-card" style="display:flex; align-items:center; justify-content:space-between; gap:var(--ds-space-3); padding:var(--ds-space-3) var(--ds-space-4);">
-          <div>
-            <div class="ds-item-card__title">{{ m.weight }} kg</div>
-            <div class="ds-field__hint">{{ m.date.strftime("%d/%m/%Y") }}</div>
-          </div>
-          {{ ds_button("", icon="edit", variant="ghost", size="sm", attrs=(
-            'aria-label="Edit weight entry" data-ds-modal-open="editWeightModal" data-edit-weight'
-            ~ ' data-id="' ~ m.id ~ '"'
-            ~ ' data-date="' ~ m.date.strftime("%d/%m/%Y") ~ '"'
-            ~ ' data-weight="' ~ (m.weight if m.weight is not none else '') ~ '"'
-            ~ ' data-chest="' ~ (m.chest if m.chest is not none else '') ~ '"'
-            ~ ' data-waist="' ~ (m.waist if m.waist is not none else '') ~ '"'
-            ~ ' data-stomach="' ~ (m.stomach if m.stomach is not none else '') ~ '"'
-            ~ ' data-glutes="' ~ (m.glutes if m.glutes is not none else '') ~ '"'
-            ~ ' data-arm-left="' ~ (m.arm_left if m.arm_left is not none else '') ~ '"'
-            ~ ' data-arm-right="' ~ (m.arm_right if m.arm_right is not none else '') ~ '"'
-            ~ ' data-quad-left="' ~ (m.quad_left if m.quad_left is not none else '') ~ '"'
-            ~ ' data-quad-right="' ~ (m.quad_right if m.quad_right is not none else '') ~ '"'
-            ~ ' data-calf-left="' ~ (m.calf_left if m.calf_left is not none else '') ~ '"'
-            ~ ' data-calf-right="' ~ (m.calf_right if m.calf_right is not none else '') ~ '"'
-          )) }}
-        </div>
-      {% endfor %}
-    </div>
-
-    {% if weight_history_has_more %}
-      <div style="margin-top:var(--ds-space-4);">
-        {{ ds_button("Show more", variant="secondary", block=True, href=url_for('client_profile', client_id=client.id, tab='stats', weight_limit=(weight_history_limit + 50), measurement_limit=measurement_history_limit), attrs='data-ds-nav') }}
-      </div>
-    {% endif %}
-
-    {% call ds_modal("editWeightModal", "Edit Weight") %}
-      <form id="editWeightForm" method="POST">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <div class="ds-field__hint" id="editWeightModalDate" style="margin-bottom:var(--ds-space-3);"></div>
-        {{ ds_input("weight", label="Weight (kg)", type="text", id="editWeightInput", attrs='inputmode="decimal" pattern="-?\d+([.,]\d+)?"') }}
-        <input type="hidden" name="chest" id="editWeightChest">
-        <input type="hidden" name="waist" id="editWeightWaist">
-        <input type="hidden" name="stomach" id="editWeightStomach">
-        <input type="hidden" name="glutes" id="editWeightGlutes">
-        <input type="hidden" name="arm_left" id="editWeightArmLeft">
-        <input type="hidden" name="arm_right" id="editWeightArmRight">
-        <input type="hidden" name="quad_left" id="editWeightQuadLeft">
-        <input type="hidden" name="quad_right" id="editWeightQuadRight">
-        <input type="hidden" name="calf_left" id="editWeightCalfLeft">
-        <input type="hidden" name="calf_right" id="editWeightCalfRight">
-        {{ ds_button("Save", type="submit", block=True) }}
-      </form>
-      {% if is_admin %}
-        <form id="editWeightDeleteForm" method="POST" data-ds-confirm="Delete this weight entry?" style="margin-top:var(--ds-space-3);">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          {{ ds_button("Delete Entry", type="submit", variant="danger", block=True) }}
-        </form>
+  {% if weight_latest %}
+    <div class="ui-row" style="padding:0;align-items:baseline">
+      <span class="num" style="font-size:40px;line-height:1">{{ "%.1f"|format(weight_latest.weight) }}<span class="ui-muted" style="font-size:20px"> kg</span></span>
+      {% if weight_change is not none %}
+        <span class="ui-pill {{ 'ui-pill--good' if weight_change < 0 else 'ui-pill--plain' }}">{{ ("+" if weight_change > 0 else ("−" if weight_change < 0 else "±")) ~ "%.1f"|format(weight_change|abs) }} kg {{ t("overall") }}</span>
       {% endif %}
-    {% endcall %}
-
-    <script>
-      (function () {
-        if (window.__dsStatsWeightEditBound) return;
-        window.__dsStatsWeightEditBound = true;
-        document.addEventListener("click", function (event) {
-          const btn = event.target.closest("[data-edit-weight]");
-          if (!btn) return;
-          const id = btn.dataset.id;
-          const updateForm = document.getElementById("editWeightForm");
-          const deleteForm = document.getElementById("editWeightDeleteForm");
-          if (updateForm) updateForm.action = "{{ url_for('update_measurement', client_id=client.id, measurement_id=999999999) }}".replace("999999999", id);
-          if (deleteForm) deleteForm.action = "{{ url_for('delete_measurement', client_id=client.id, measurement_id=999999999) }}".replace("999999999", id);
-          document.getElementById("editWeightModalDate").textContent = "Editing entry from " + (btn.dataset.date || "");
-          document.getElementById("editWeightInput").value = btn.dataset.weight || "";
-          document.getElementById("editWeightChest").value = btn.dataset.chest || "";
-          document.getElementById("editWeightWaist").value = btn.dataset.waist || "";
-          document.getElementById("editWeightStomach").value = btn.dataset.stomach || "";
-          document.getElementById("editWeightGlutes").value = btn.dataset.glutes || "";
-          document.getElementById("editWeightArmLeft").value = btn.dataset.armLeft || "";
-          document.getElementById("editWeightArmRight").value = btn.dataset.armRight || "";
-          document.getElementById("editWeightQuadLeft").value = btn.dataset.quadLeft || "";
-          document.getElementById("editWeightQuadRight").value = btn.dataset.quadRight || "";
-          document.getElementById("editWeightCalfLeft").value = btn.dataset.calfLeft || "";
-          document.getElementById("editWeightCalfRight").value = btn.dataset.calfRight || "";
-        });
-      })();
-    </script>
-  {% else %}
-    <div class="ds-empty">No weight history yet.</div>
+    </div>
+    <span class="ui-row__sub">{{ t("Last entry") }} {{ short_date(weight_latest.date) }} {{ weight_latest.date.year }}</span>
   {% endif %}
-{% endcall %}
+  <div id="weightChart" class="ui-chart" data-points="{{ weight_chart_points|e }}" role="img"
+       aria-label="{{ t('Weight over time') }}">
+    {% if weight_measurements|length < 2 %}
+      <div class="ui-empty">{{ icon("trend") }}<span>{{ t("Log two weigh-ins to see the chart.") }}</span></div>
+    {% endif %}
+  </div>
+</section>
 
-{% call ds_card(title="Latest") %}
+{# ---------- Body measurements ---------- #}
+<section class="ui-card" aria-labelledby="bodyTitle">
+  <div class="ui-card__head">
+    <span class="ui-label" id="bodyTitle">{{ t("Body measurements") }}</span>
+    {{ button(t("Add"), variant="quiet", size="sm", icon_name="plus", attrs='data-ds-modal-open="addMeasureSheet"') }}
+  </div>
   {% if latest %}
-    <div class="ds-field__hint" style="margin-bottom:var(--ds-space-3);">Recorded: {{ latest.date.strftime("%d/%m/%Y %H:%M") }}</div>
-
-    <div class="ds-metric-grid">
-      {% for label, val in [("Weight", latest.weight), ("Chest", latest.chest), ("Waist", latest.waist), ("Stomach", latest.stomach), ("Glutes", latest.glutes), ("Arm L", latest.arm_left), ("Arm R", latest.arm_right), ("Quad L", latest.quad_left), ("Quad R", latest.quad_right), ("Calf L", latest.calf_left), ("Calf R", latest.calf_right)] %}
+    {% set prev = measurements[1] if measurements|length > 1 else none %}
+    <div class="ui-measure-grid">
+      {% for key, label, unit in measure_fields[1:] %}
+        {% set val = latest[key] %}
         {% if val is not none %}
-          <div class="ds-metric-tile"><span>{{ label }}</span><b>{{ val }}</b></div>
+          <div class="ui-measure">
+            <span>{{ label }}</span>
+            <b class="num">{{ val }}<small> {{ unit }}</small></b>
+            {% if prev and prev[key] is not none and prev[key] != val %}
+              {% set diff = val - prev[key] %}
+              <em>{{ ("+" if diff > 0 else "−") ~ "%.1f"|format(diff|abs) }}</em>
+            {% endif %}
+          </div>
         {% endif %}
       {% endfor %}
     </div>
+    <span class="ui-row__sub">{{ t("Measured") }} {{ short_date(latest.date) }} {{ latest.date.year }}{% if prev %} · {{ t("change since {date}", date=short_date(prev.date)) }}{% endif %}</span>
   {% else %}
-    <div class="ds-empty">No full-body measurements yet. Weight-only entries are shown above.</div>
+    <div class="ui-empty">{{ icon("scale") }}<span>{{ t("No body measurements yet.") }}</span></div>
   {% endif %}
-{% endcall %}
+</section>
 
-{% call ds_card(title="History") %}
-  {% if measurements_display %}
-    <div class="ds-item-list">
-      {% for m in measurements_display %}
-        <div class="ds-item-card">
-          <div class="ds-item-card__top">
-            <div class="ds-item-card__title">{{ m.date.strftime("%d/%m/%Y") }}</div>
-            {{ ds_button("Edit", icon="edit", variant="ghost", size="sm", attrs=(
-              'data-ds-modal-open="editMeasurementModal" data-edit-measurement'
-              ~ ' data-id="' ~ m.id ~ '"'
-              ~ ' data-date="' ~ m.date.strftime("%d/%m/%Y") ~ '"'
-              ~ ' data-weight="' ~ (m.weight if m.weight is not none else '') ~ '"'
-              ~ ' data-chest="' ~ (m.chest if m.chest is not none else '') ~ '"'
-              ~ ' data-waist="' ~ (m.waist if m.waist is not none else '') ~ '"'
-              ~ ' data-stomach="' ~ (m.stomach if m.stomach is not none else '') ~ '"'
-              ~ ' data-glutes="' ~ (m.glutes if m.glutes is not none else '') ~ '"'
-              ~ ' data-arm-left="' ~ (m.arm_left if m.arm_left is not none else '') ~ '"'
-              ~ ' data-arm-right="' ~ (m.arm_right if m.arm_right is not none else '') ~ '"'
-              ~ ' data-quad-left="' ~ (m.quad_left if m.quad_left is not none else '') ~ '"'
-              ~ ' data-quad-right="' ~ (m.quad_right if m.quad_right is not none else '') ~ '"'
-              ~ ' data-calf-left="' ~ (m.calf_left if m.calf_left is not none else '') ~ '"'
-              ~ ' data-calf-right="' ~ (m.calf_right if m.calf_right is not none else '') ~ '"'
-            )) }}
+{# ---------- Photos ---------- #}
+<section class="ui-card" aria-labelledby="photosTitle">
+  <div class="ui-card__head">
+    <span class="ui-label" id="photosTitle">{{ t("Progress photos") }}</span>
+    {{ button(t("Upload"), variant="quiet", size="sm", icon_name="camera", attrs='data-ds-modal-open="uploadPhotoSheet"') }}
+  </div>
+  {% if photos %}
+    <div class="ui-photos">
+      {% for p in photos %}
+        <figure class="ui-photo">
+          <img src="{{ url_for('static', filename='uploads/progress/' ~ p.file_name) }}" alt="{{ t('Progress photo from {date}', date=short_date(p.created_at)) }}" loading="lazy">
+          <figcaption>
+            <span>{{ short_date(p.created_at) }} {{ p.created_at.year }}</span>
+            {% if is_admin or p.uploaded_by_role == "client" %}
+              <form action="{{ url_for('delete_progress_photo', client_id=client.id, photo_id=p.id) }}" method="POST" data-ds-confirm="{{ t('Delete this photo?') }}">
+                {{ csrf() }}
+                <button type="submit" aria-label="{{ t('Delete') }}">{{ icon("trash", 16) }}</button>
+              </form>
+            {% endif %}
+          </figcaption>
+        </figure>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="ui-empty">{{ icon("photo") }}<span>{{ t("No photos yet. Same light and pose each time makes changes easy to see.") }}</span></div>
+  {% endif %}
+</section>
+
+{# ---------- History ---------- #}
+<details class="ui-section">
+  <summary>
+    <span class="ui-section__icon">{{ icon("clock") }}</span>
+    <span class="ui-row__main">
+      <span class="ui-row__title">{{ t("Weigh-in history") }}</span>
+      <span class="ui-row__sub">{{ t("{n} weigh-ins", n=weight_measurements|length) }}</span>
+    </span>
+    <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  </summary>
+  <div class="ui-section__body">
+    <div class="ui-rows">
+      {% for m in weight_history_display %}
+        <div class="ui-row">
+          <div class="ui-row__main">
+            <span class="ui-row__title num" style="font-size:18px">{{ m.weight }} kg</span>
+            <span class="ui-row__sub">{{ weekday_name(m.date.date())[:3] }}, {{ short_date(m.date) }} {{ m.date.year }}</span>
           </div>
-          <div class="ds-measure-grid">
-            {% for label, val in [("Weight", m.weight), ("Chest", m.chest), ("Waist", m.waist), ("Stomach", m.stomach), ("Glutes", m.glutes), ("Arm L", m.arm_left), ("Arm R", m.arm_right), ("Quad L", m.quad_left), ("Quad R", m.quad_right), ("Calf L", m.calf_left), ("Calf R", m.calf_right)] %}
-              {% if val is not none %}
-                <div><span>{{ label }}</span><b>{{ val }}</b></div>
-              {% endif %}
-            {% endfor %}
-          </div>
+          <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-edit-measure
+                  data-id="{{ m.id }}" data-date="{{ short_date(m.date) }} {{ m.date.year }}"
+                  {% for key, _l, _u in measure_fields %}data-{{ key }}="{{ m[key] if m[key] is not none else '' }}" {% endfor %}>{{ icon("edit") }}{{ t("Edit") }}</button>
         </div>
       {% endfor %}
     </div>
-
-    {% if measurements_history_has_more %}
-      <div style="margin-top:var(--ds-space-4);">
-        {{ ds_button("Show more", variant="secondary", block=True, href=url_for('client_profile', client_id=client.id, tab='stats', weight_limit=weight_history_limit, measurement_limit=(measurement_history_limit + 50)), attrs='data-ds-nav') }}
-      </div>
+    {% if weight_history_has_more %}
+      {{ button(t("Show more"), variant="secondary", block=True, nav=True, href=url_for('client_profile', client_id=client.id, tab='stats', weight_limit=(weight_history_limit + 50), measurement_limit=measurement_history_limit)) }}
     {% endif %}
-  {% else %}
-    <div class="ds-empty">No full-body history yet. Weight-only entries are shown above.</div>
-  {% endif %}
+  </div>
+</details>
+
+{% if measurements_display %}
+<details class="ui-section">
+  <summary>
+    <span class="ui-section__icon">{{ icon("scale") }}</span>
+    <span class="ui-row__main">
+      <span class="ui-row__title">{{ t("Measurement history") }}</span>
+      <span class="ui-row__sub">{{ t("{n} entries", n=measurements|length) }}</span>
+    </span>
+    <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  </summary>
+  <div class="ui-section__body">
+    <div class="ui-rows">
+      {% for m in measurements_display %}
+        <div class="ui-row" style="align-items:flex-start">
+          <div class="ui-row__main">
+            <span class="ui-row__title">{{ short_date(m.date) }} {{ m.date.year }}</span>
+            <span class="ui-row__sub">
+              {%- for key, label, unit in measure_fields if m[key] is not none -%}
+                {{ label }} {{ m[key] }}{% if not loop.last %} · {% endif %}
+              {%- endfor -%}
+            </span>
+          </div>
+          <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-edit-measure
+                  data-id="{{ m.id }}" data-date="{{ short_date(m.date) }} {{ m.date.year }}"
+                  {% for key, _l, _u in measure_fields %}data-{{ key }}="{{ m[key] if m[key] is not none else '' }}" {% endfor %}>{{ icon("edit") }}{{ t("Edit") }}</button>
+        </div>
+      {% endfor %}
+    </div>
+    {% if measurements_history_has_more %}
+      {{ button(t("Show more"), variant="secondary", block=True, nav=True, href=url_for('client_profile', client_id=client.id, tab='stats', weight_limit=weight_history_limit, measurement_limit=(measurement_history_limit + 50))) }}
+    {% endif %}
+  </div>
+</details>
+{% endif %}
+
+{# ---------- Sheets ---------- #}
+{% macro measure_inputs(prefix) %}
+  <div class="ui-fields-2">
+    {% for key, label, unit in measure_fields %}
+      <div class="ui-field">
+        <label class="ui-field__label" for="{{ prefix }}_{{ key }}">{{ label }} ({{ unit }})</label>
+        <input id="{{ prefix }}_{{ key }}" class="ui-input" name="{{ key }}" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" autocomplete="off">
+      </div>
+    {% endfor %}
+  </div>
+{% endmacro %}
+
+{% call sheet("addMeasureSheet", t("Add measurements"), t("Fill in what you measured. Empty fields are skipped.")) %}
+  <form class="ui-form" action="{{ url_for('add_measurement', client_id=client.id) }}" method="POST">
+    {{ csrf() }}
+    {{ measure_inputs("add") }}
+    {{ button(t("Save"), type="submit", block=True) }}
+  </form>
 {% endcall %}
 
-{% call ds_modal("editMeasurementModal", "Edit Measurement") %}
-  <form id="editMeasurementForm" method="POST">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="ds-field__hint" id="editMeasurementModalDate" style="margin-bottom:var(--ds-space-3);"></div>
-    <div class="ds-grid-2">
-      <input class="ds-input" id="editMeasurementWeight" name="weight" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Weight (kg)" style="margin-bottom:var(--ds-space-2);">
-      <input class="ds-input" id="editMeasurementChest" name="chest" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Chest (cm)" style="margin-bottom:var(--ds-space-2);">
-      <input class="ds-input" id="editMeasurementWaist" name="waist" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Waist (cm)" style="margin-bottom:var(--ds-space-2);">
-      <input class="ds-input" id="editMeasurementStomach" name="stomach" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Stomach (cm)" style="margin-bottom:var(--ds-space-2);">
-      <input class="ds-input" id="editMeasurementGlutes" name="glutes" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Glutes (cm)" style="margin-bottom:var(--ds-space-2);">
-      <input class="ds-input" id="editMeasurementArmLeft" name="arm_left" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Arm Left (cm)" style="margin-bottom:var(--ds-space-2);">
-      <input class="ds-input" id="editMeasurementArmRight" name="arm_right" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Arm Right (cm)" style="margin-bottom:var(--ds-space-2);">
-      <input class="ds-input" id="editMeasurementQuadLeft" name="quad_left" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Quad Left (cm)" style="margin-bottom:var(--ds-space-2);">
-      <input class="ds-input" id="editMeasurementQuadRight" name="quad_right" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Quad Right (cm)" style="margin-bottom:var(--ds-space-2);">
-      <input class="ds-input" id="editMeasurementCalfLeft" name="calf_left" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Calf Left (cm)" style="margin-bottom:var(--ds-space-2);">
-      <input class="ds-input" id="editMeasurementCalfRight" name="calf_right" type="text" inputmode="decimal" pattern="-?\d+([.,]\d+)?" placeholder="Calf Right (cm)" style="margin-bottom:var(--ds-space-2);">
-    </div>
-    {{ ds_button("Save Changes", type="submit", block=True) }}
+{% call sheet("editMeasureSheet", t("Edit entry")) %}
+  <form class="ui-form" id="editMeasureForm" method="POST">
+    {{ csrf() }}
+    <p class="ui-sheet__text" id="editMeasureDate"></p>
+    {{ measure_inputs("edit") }}
+    {{ button(t("Save"), type="submit", block=True) }}
   </form>
   {% if is_admin %}
-    <form id="editMeasurementDeleteForm" method="POST" data-ds-confirm="Delete this measurement?" style="margin-top:var(--ds-space-3);">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      {{ ds_button("Delete Entry", type="submit", variant="danger", block=True) }}
+    <form id="editMeasureDelete" method="POST" data-ds-confirm="{{ t('Delete this entry?') }}">
+      {{ csrf() }}
+      {{ button(t("Delete entry"), type="submit", variant="danger", block=True) }}
     </form>
   {% endif %}
 {% endcall %}
 
+{% call sheet("uploadPhotoSheet", t("Upload photo")) %}
+  <form class="ui-form" id="photoForm" action="{{ url_for('upload_progress_photo', client_id=client.id) }}" method="POST" enctype="multipart/form-data">
+    {{ csrf() }}
+    <input class="ui-hidden" id="photoFile" type="file" name="photo" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" required>
+    <div class="ui-btnrow">
+      {{ button(t("Take photo"), variant="secondary", icon_name="camera", attrs='id="photoCamera"') }}
+      {{ button(t("Choose photo"), variant="secondary", icon_name="photo", attrs='id="photoGallery"') }}
+    </div>
+    <p class="ui-field__hint" id="photoName">{{ t("JPG, PNG or WEBP, up to 10 MB.") }}</p>
+    {{ button(t("Upload"), type="submit", block=True, attrs='id="photoSubmit"') }}
+  </form>
+{% endcall %}
+
 <script>
   (function () {
-    if (window.__dsStatsMeasurementEditBound) return;
-    window.__dsStatsMeasurementEditBound = true;
-    document.addEventListener("click", function (event) {
-      const btn = event.target.closest("[data-edit-measurement]");
-      if (!btn) return;
-      const id = btn.dataset.id;
-      const updateForm = document.getElementById("editMeasurementForm");
-      const deleteForm = document.getElementById("editMeasurementDeleteForm");
-      if (updateForm) updateForm.action = "{{ url_for('update_measurement', client_id=client.id, measurement_id=999999999) }}".replace("999999999", id);
-      if (deleteForm) deleteForm.action = "{{ url_for('delete_measurement', client_id=client.id, measurement_id=999999999) }}".replace("999999999", id);
-      document.getElementById("editMeasurementModalDate").textContent = "Editing entry from " + (btn.dataset.date || "");
-      document.getElementById("editMeasurementWeight").value = btn.dataset.weight || "";
-      document.getElementById("editMeasurementChest").value = btn.dataset.chest || "";
-      document.getElementById("editMeasurementWaist").value = btn.dataset.waist || "";
-      document.getElementById("editMeasurementStomach").value = btn.dataset.stomach || "";
-      document.getElementById("editMeasurementGlutes").value = btn.dataset.glutes || "";
-      document.getElementById("editMeasurementArmLeft").value = btn.dataset.armLeft || "";
-      document.getElementById("editMeasurementArmRight").value = btn.dataset.armRight || "";
-      document.getElementById("editMeasurementQuadLeft").value = btn.dataset.quadLeft || "";
-      document.getElementById("editMeasurementQuadRight").value = btn.dataset.quadRight || "";
-      document.getElementById("editMeasurementCalfLeft").value = btn.dataset.calfLeft || "";
-      document.getElementById("editMeasurementCalfRight").value = btn.dataset.calfRight || "";
+    // One shared edit sheet, filled from the row's data-* attributes.
+    const sheet = document.getElementById("editMeasureSheet");
+    const form = document.getElementById("editMeasureForm");
+    const del = document.getElementById("editMeasureDelete");
+    if (!sheet || !form) return;
+    const updateUrl = {{ url_for('update_measurement', client_id=client.id, measurement_id=999999999)|tojson }};
+    const deleteUrl = {{ url_for('delete_measurement', client_id=client.id, measurement_id=999999999)|tojson }};
+    const fields = {{ measure_fields|map(attribute=0)|list|tojson }};
+    document.querySelectorAll("[data-edit-measure]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const id = btn.getAttribute("data-id");
+        form.action = updateUrl.replace("999999999", id);
+        if (del) del.action = deleteUrl.replace("999999999", id);
+        document.getElementById("editMeasureDate").textContent = btn.getAttribute("data-date");
+        fields.forEach(function (key) {
+          const input = document.getElementById("edit_" + key);
+          if (input) input.value = btn.getAttribute("data-" + key) || "";
+        });
+        sheet.classList.add("is-open");
+      });
     });
   })();
-</script>
 
-<script>
-(function () {
-  const holder = document.getElementById("weightChart");
-  if (!holder) return;
+  (function () {
+    const file = document.getElementById("photoFile");
+    const name = document.getElementById("photoName");
+    const submit = document.getElementById("photoSubmit");
+    const form = document.getElementById("photoForm");
+    if (!file || !form) return;
+    function pick(camera) {
+      if (camera) file.setAttribute("capture", "environment"); else file.removeAttribute("capture");
+      file.click();
+    }
+    document.getElementById("photoCamera").addEventListener("click", function () { pick(true); });
+    document.getElementById("photoGallery").addEventListener("click", function () { pick(false); });
+    file.addEventListener("change", function () {
+      if (file.files && file.files[0]) name.textContent = file.files[0].name;
+    });
+    form.addEventListener("submit", function () { submit.disabled = true; submit.textContent = {{ t("Uploading…")|tojson }}; });
+  })();
 
-  const raw = holder.dataset.points || "";
-  const items = raw.split(";").map(s => s.trim()).filter(Boolean);
+  (function () {
+    // Weight chart: one point per day (the day's last weigh-in), x by date so gaps between
+    // weigh-ins show, y with three rounded ticks. Drawn at the holder's real pixel width so
+    // text stays the same size on phones and laptops.
+    const holder = document.getElementById("weightChart");
+    if (!holder) return;
+    const byDay = {};
+    (holder.dataset.points || "").split(";").map(function (s) { return s.trim(); }).filter(Boolean).forEach(function (s) {
+      const p = s.split(",");
+      const v = Number(p[1]);
+      if (p[0] && !Number.isNaN(v)) byDay[p[0]] = v;
+    });
+    const points = Object.keys(byDay).sort().map(function (d) {
+      return { t: new Date(d + "T12:00:00").getTime(), v: byDay[d], d: d };
+    });
+    if (points.length < 2) {
+      if (points.length === 1) {
+        holder.innerHTML = '<div class="ui-empty"><span>' + {{ t("Log weigh-ins on two different days to see the chart.")|tojson }} + '</span></div>';
+      }
+      return;
+    }
 
-  const points = items.map(s => {
-    const parts = s.split(",");
-    return { date: parts[0], value: Number(parts[1]) };
-  }).filter(p => !Number.isNaN(p.value));
+    const css = getComputedStyle(document.documentElement);
+    const c = function (name, fallback) { return (css.getPropertyValue(name) || "").trim() || fallback; };
+    const olive = c("--olive", "#4A4426"), tint = c("--khaki-tint", "#EEE5CE"), line = c("--line", "#E4DCC8"), muted = c("--muted", "#736D58");
+    const months = {{ [month_name(1)[:3], month_name(2)[:3], month_name(3)[:3], month_name(4)[:3], month_name(5)[:3], month_name(6)[:3], month_name(7)[:3], month_name(8)[:3], month_name(9)[:3], month_name(10)[:3], month_name(11)[:3], month_name(12)[:3]]|tojson }};
 
-  if (points.length < 2) {
-    holder.innerHTML = '<div class="ds-empty">Add at least 2 weight entries to show the graph.</div>';
-    return;
-  }
+    function render() {
+    const W = Math.max(280, Math.round(holder.clientWidth || 360)), H = 180, L = 34, R = 62, T = 12, B = 24;
+    let lo = Math.min.apply(null, points.map(function (p) { return p.v; }));
+    let hi = Math.max.apply(null, points.map(function (p) { return p.v; }));
+    lo = Math.floor(lo - 0.5); hi = Math.ceil(hi + 0.5);
+    if (hi - lo < 2) { hi += 1; lo -= 1; }
+    const t0 = points[0].t, t1 = points[points.length - 1].t;
+    const x = function (t) { return L + (t1 === t0 ? 0.5 : (t - t0) / (t1 - t0)) * (W - L - R); };
+    const y = function (v) { return T + (hi - v) / (hi - lo) * (H - T - B); };
+    const ticks = [lo, (lo + hi) / 2, hi];
+    const fmtDate = function (d) { const p = d.split("-"); return Number(p[2]) + " " + months[Number(p[1]) - 1]; };
 
-  const styles = getComputedStyle(document.documentElement);
-  const cardBg = styles.getPropertyValue("--ds-surface").trim() || "#171d22";
-  const gridColor = styles.getPropertyValue("--ds-border").trim() || "rgba(245,247,246,.1)";
-  const axisColor = styles.getPropertyValue("--ds-border-strong").trim() || "rgba(245,247,246,.18)";
-  const lineColor = styles.getPropertyValue("--ds-accent").trim() || "#c7ff45";
-  const labelBg = styles.getPropertyValue("--ds-accent").trim() || "#c7ff45";
-  const labelText = styles.getPropertyValue("--ds-accent-ink").trim() || "#10150a";
-  const mutedText = styles.getPropertyValue("--ds-text-muted").trim() || "#a3ada8";
+    const linePath = points.map(function (p, i) { return (i ? "L" : "M") + x(p.t).toFixed(1) + " " + y(p.v).toFixed(1); }).join(" ");
+    const area = linePath + " L" + x(t1).toFixed(1) + " " + (H - B) + " L" + x(t0).toFixed(1) + " " + (H - B) + " Z";
+    const last = points[points.length - 1];
 
-  const w = 900;
-  const h = 260;
-  const pad = 40;
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" style="display:block;max-width:100%">';
+    ticks.forEach(function (v) {
+      svg += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="' + line + '" stroke-width="1"/>';
+      svg += '<text x="' + (L - 8) + '" y="' + (y(v) + 4) + '" text-anchor="end" font-size="11" font-weight="600" fill="' + muted + '" font-family="Manrope, sans-serif">' + (Math.round(v * 10) / 10) + '</text>';
+    });
+    svg += '<path d="' + area + '" fill="' + tint + '"/>';
+    svg += '<path d="' + linePath + '" fill="none" stroke="' + olive + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>';
+    svg += '<circle cx="' + x(last.t) + '" cy="' + y(last.v) + '" r="5" fill="' + olive + '"/>';
+    svg += '<text x="' + (x(last.t) + 9) + '" y="' + (y(last.v) + 5) + '" font-size="14" font-weight="800" fill="' + olive + '" font-family="Sofia Sans Condensed, sans-serif">' + last.v.toFixed(1) + ' kg</text>';
+    svg += '<text x="' + L + '" y="' + (H - 6) + '" font-size="11" font-weight="600" fill="' + muted + '" font-family="Manrope, sans-serif">' + fmtDate(points[0].d) + '</text>';
+    svg += '<text x="' + (W - R) + '" y="' + (H - 6) + '" text-anchor="end" font-size="11" font-weight="600" fill="' + muted + '" font-family="Manrope, sans-serif">' + fmtDate(last.d) + '</text>';
+    svg += '</svg>';
+    holder.innerHTML = svg;
+    }
 
-  const values = points.map(p => p.value);
-  let minV = Math.min(...values);
-  let maxV = Math.max(...values);
-  if (minV === maxV) { minV -= 1; maxV += 1; }
-  const range = maxV - minV;
-
-  const xStep = (w - pad * 2) / (points.length - 1);
-  function x(i) { return pad + i * xStep; }
-  function y(v) { return (h - pad) - ((v - minV) / range) * (h - pad * 2); }
-
-  const gridLines = [];
-  for (let i = 0; i <= 4; i++) {
-    const yy = pad + i * ((h - pad * 2) / 4);
-    gridLines.push(`<line x1="${pad}" y1="${yy}" x2="${w-pad}" y2="${yy}" stroke="${gridColor}" />`);
-  }
-
-  const d = points.map((p, i) => `${i===0 ? "M" : "L"} ${x(i)} ${y(p.value)}`).join(" ");
-
-  const last = points.length - 1;
-  const lastX = x(last), lastY = y(points[last].value);
-
-  const svg = `
-    <svg viewBox="0 0 ${w} ${h}" width="100%" style="max-width:900px; display:block;">
-      <rect x="0" y="0" width="${w}" height="${h}" rx="14" fill="${cardBg}" />
-      ${gridLines.join("")}
-
-      <line x1="${pad}" y1="${pad}" x2="${pad}" y2="${h-pad}" stroke="${axisColor}" />
-      <line x1="${pad}" y1="${h-pad}" x2="${w-pad}" y2="${h-pad}" stroke="${axisColor}" />
-
-      <path d="${d}" fill="none" stroke="${lineColor}" stroke-width="3" />
-
-      ${points.map((p,i)=>`<circle cx="${x(i)}" cy="${y(p.value)}" r="4" fill="${lineColor}" />`).join("")}
-
-      <rect x="${lastX+10}" y="${lastY-18}" width="92" height="26" rx="8" fill="${labelBg}" opacity="0.95"></rect>
-      <text x="${lastX+18}" y="${lastY}" font-size="14" fill="${labelText}" font-family="Arial" dominant-baseline="middle">
-        ${points[last].value.toFixed(1)} kg
-      </text>
-
-      <text x="${pad}" y="${pad-10}" font-size="12" fill="${mutedText}" font-family="Arial">
-        max: ${maxV.toFixed(1)}
-      </text>
-      <text x="${pad}" y="${h-10}" font-size="12" fill="${mutedText}" font-family="Arial">
-        min: ${minV.toFixed(1)}
-      </text>
-    </svg>
-  `;
-
-  holder.innerHTML = svg;
-})();
+    render();
+    // One resize listener for the app's lifetime; it redraws whichever chart is on screen.
+    window.__weightChartRender = render;
+    if (!window.__weightChartResizeBound) {
+      window.__weightChartResizeBound = true;
+      let timer = null;
+      window.addEventListener("resize", function () {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(function () {
+          if (document.getElementById("weightChart") && window.__weightChartRender) window.__weightChartRender();
+        }, 150);
+      });
+    }
+  })();
 </script>

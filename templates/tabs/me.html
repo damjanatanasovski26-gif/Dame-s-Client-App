@@ -1,0 +1,185 @@
+{% from "ui.html" import icon, button, field, password_field, csrf, toast %}
+
+{% if must_change_password %}
+  {{ toast("For your security, choose a new password. Use the temporary password from your coach as the current password.", "warn") }}
+{% endif %}
+
+<section class="ui-card" aria-labelledby="remindersTitle">
+  <div class="ui-row" style="padding:0">
+    <span class="ui-section__icon">{{ icon("bell") }}</span>
+    <div class="ui-row__main">
+      <span class="ui-row__title" id="remindersTitle">{{ t("Reminders on this phone") }}</span>
+      <span class="ui-row__sub" id="pushReminderStatus">{{ t("Payment due dates and a daily weigh-in reminder.") }}</span>
+    </div>
+  </div>
+  <div class="ui-btnrow">
+    {{ button(t("Turn on reminders"), icon_name="bell", attrs='id="pushReminderEnable" data-csrf="' ~ csrf_token() ~ '"') }}
+    {{ button(t("Turn off"), variant="secondary", attrs='id="pushReminderDisable" hidden') }}
+  </div>
+</section>
+
+<section class="ui-card" aria-labelledby="langTitle">
+  <div class="ui-card__head">
+    <span class="ui-label" id="langTitle">{{ t("Language") }}</span>
+    <div class="ui-lang">
+      <a href="{{ url_for('set_language', code='en', next=request.full_path) }}" class="{{ 'is-active' if lang == 'en' }}">EN</a>
+      <a href="{{ url_for('set_language', code='mk', next=request.full_path) }}" class="{{ 'is-active' if lang == 'mk' }}">МК</a>
+    </div>
+  </div>
+</section>
+
+<details class="ui-section" {% if must_change_password or err %}open{% endif %}>
+  <summary>
+    <span class="ui-section__icon">{{ icon("lock") }}</span>
+    <span class="ui-row__main">
+      <span class="ui-row__title">{{ t("Username and password") }}</span>
+      <span class="ui-row__sub">{{ client_user.username if client_user else "" }}</span>
+    </span>
+    <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  </summary>
+  <div class="ui-section__body">
+    <form class="ui-form" action="{{ url_for('change_client_password', client_id=client.id) }}" method="POST">
+      {{ csrf() }}
+      {{ field("username", t("Username"), value=(client_user.username if client_user else ""), id="meUsername", required=True, attrs='autocomplete="username" autocapitalize="none" pattern="[A-Za-z0-9._-]+" maxlength="80"') }}
+      {{ password_field("current_password", t("Current password"), "meCurrentPassword", required=True) }}
+      {{ password_field("new_password", t("New password"), "meNewPassword", autocomplete="new-password", minlength=6, required=must_change_password, hint=(None if must_change_password else t("Leave empty to keep your current password."))) }}
+      {{ password_field("confirm_password", t("Confirm new password"), "meConfirmPassword", autocomplete="new-password", minlength=6, required=must_change_password) }}
+      {{ button(t("Save"), type="submit", block=True) }}
+    </form>
+  </div>
+</details>
+
+{% if client.phone %}
+<details class="ui-section">
+  <summary>
+    <span class="ui-section__icon">{{ icon("phone") }}</span>
+    <span class="ui-row__main">
+      <span class="ui-row__title">{{ t("Phone") }}</span>
+      <span class="ui-row__sub">{{ client.phone }}</span>
+    </span>
+    <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  </summary>
+  <div class="ui-section__body">
+    <form class="ui-form" action="{{ url_for('update_client_phone', client_id=client.id) }}" method="POST">
+      {{ csrf() }}
+      {{ field("phone", t("Phone"), value=client.phone, id="mePhone", type="tel", required=True, attrs='inputmode="tel"') }}
+      {{ button(t("Save"), type="submit", block=True) }}
+    </form>
+  </div>
+</details>
+{% endif %}
+
+<section class="ui-card">
+  <div class="ui-rows">
+    {% if budget_access %}
+      <a class="ui-row" href="{{ url_for('budget_tracker') }}" data-ds-nav>
+        <span class="ui-section__icon">{{ icon("wallet") }}</span>
+        <span class="ui-row__main"><span class="ui-row__title">{{ t("Weekly budget") }}</span></span>
+      </a>
+    {% endif %}
+    <button type="button" class="ui-row" data-install-menu hidden>
+      <span class="ui-section__icon">{{ icon("install") }}</span>
+      <span class="ui-row__main"><span class="ui-row__title">{{ t("Install app") }}</span></span>
+    </button>
+    <a class="ui-row" href="{{ url_for('logout') }}">
+      <span class="ui-section__icon">{{ icon("logout") }}</span>
+      <span class="ui-row__main"><span class="ui-row__title">{{ t("Log out") }}</span></span>
+    </a>
+  </div>
+</section>
+
+<script>
+  (function () {
+    const enableBtn = document.getElementById("pushReminderEnable");
+    const disableBtn = document.getElementById("pushReminderDisable");
+    const statusEl = document.getElementById("pushReminderStatus");
+    if (!enableBtn || !disableBtn || !statusEl) return;
+    const csrfToken = enableBtn.dataset.csrf || "";
+    const text = {{ {
+      "on": t("On for this phone. You'll get payment and weigh-in reminders."),
+      "off": t("Payment due dates and a daily weigh-in reminder."),
+      "unsupported": t("This browser can't show reminders. On iPhone, install the app first."),
+      "preparing": t("Turning on…"),
+      "not_configured": t("Reminders aren't set up on the server yet. Ask your coach."),
+      "denied": t("Notifications are blocked. Allow them in your phone settings."),
+      "failed": t("Couldn't change reminders. Try again."),
+    }|tojson }};
+
+    function setEnabledUi(enabled) {
+      enableBtn.hidden = enabled;
+      disableBtn.hidden = !enabled;
+      statusEl.textContent = enabled ? text.on : text.off;
+    }
+    function urlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - base64String.length % 4) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const raw = window.atob(base64);
+      const out = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+      return out;
+    }
+    async function postJson(url, body) {
+      const resp = await fetch(url, {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify(body || {})
+      });
+      const data = await resp.json().catch(function () { return {}; });
+      if (!resp.ok || data.ok === false) throw new Error(data.error || text.failed);
+      return data;
+    }
+    async function getRegistration() {
+      await navigator.serviceWorker.register("{{ url_for('pwa_service_worker') }}");
+      return navigator.serviceWorker.ready;
+    }
+    async function refreshState() {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+        enableBtn.disabled = true;
+        statusEl.textContent = text.unsupported;
+        return;
+      }
+      const registration = await getRegistration();
+      const subscription = await registration.pushManager.getSubscription();
+      setEnabledUi(Boolean(subscription));
+    }
+    enableBtn.addEventListener("click", async function () {
+      try {
+        enableBtn.disabled = true;
+        statusEl.textContent = text.preparing;
+        const keyResp = await fetch("{{ url_for('push_public_key') }}", { credentials: "same-origin", cache: "no-store" });
+        const keyData = await keyResp.json();
+        if (!keyData.enabled || !keyData.publicKey) throw new Error(text.not_configured);
+        const permission = await Notification.requestPermission();
+        if (permission !== "granted") throw new Error(text.denied);
+        const registration = await getRegistration();
+        const subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyData.publicKey)
+        });
+        await postJson("{{ url_for('push_subscribe') }}", subscription.toJSON());
+        setEnabledUi(true);
+      } catch (err) {
+        statusEl.textContent = err.message || text.failed;
+      } finally {
+        enableBtn.disabled = false;
+      }
+    });
+    disableBtn.addEventListener("click", async function () {
+      try {
+        disableBtn.disabled = true;
+        const registration = await getRegistration();
+        const subscription = await registration.pushManager.getSubscription();
+        if (subscription) {
+          await postJson("{{ url_for('push_unsubscribe') }}", { endpoint: subscription.endpoint });
+          await subscription.unsubscribe();
+        }
+        setEnabledUi(false);
+      } catch (err) {
+        statusEl.textContent = err.message || text.failed;
+      } finally {
+        disableBtn.disabled = false;
+      }
+    });
+    refreshState().catch(function () { statusEl.textContent = text.off; });
+  })();
+</script>

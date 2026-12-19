@@ -1,123 +1,73 @@
 {% extends "base.html" %}
-{% from "components.html" import ds_button, ds_input %}
-{% set title = "Login | Trainer App" %}
-{% set page_class = "page-login ds-auth-page" %}
+{% from "ui.html" import icon, button, field, password_field, csrf, toast %}
+{% set no_nav = True %}
+{% set title = t("Log in") %}
+{% set page_class = "ui-login" %}
 
 {% block content %}
-<div class="ds-auth-shell">
-  <section class="ds-auth-visual" style="--auth-photo:url('{{ url_for('static', filename='images/coach.png') }}');">
-    <div class="ds-auth-visual-overlay"></div>
-    <div class="ds-auth-visual-content">
-      <span class="ds-badge ds-badge--accent">Coach Platform</span>
-      <h1 class="ds-auth-headline">Train. Track.<br>Improve.</h1>
-      <p class="ds-auth-subhead">Sessions, progress, and payments in one clean workspace.</p>
-      <div class="ds-auth-chips">
-        <span class="ds-badge">Sessions</span>
-        <span class="ds-badge">Progress</span>
-        <span class="ds-badge">Consistency</span>
-      </div>
-    </div>
-    <div class="ds-auth-socials">
-      <a class="ds-auth-social" href="https://www.instagram.com/dame.17/?hl=en" target="_blank" rel="noopener noreferrer" aria-label="Instagram" title="Instagram">
-        <img src="{{ url_for('static', filename='images/social/instagram.png') }}" alt="Instagram">
-      </a>
-      <a class="ds-auth-social" href="https://www.facebook.com/damjan.atanasovski.96/" target="_blank" rel="noopener noreferrer" aria-label="Facebook" title="Facebook">
-        <img src="{{ url_for('static', filename='images/social/facebook.png') }}" alt="Facebook">
-      </a>
-      <button class="ds-auth-social" type="button" id="viberCopyButton" data-copy-number="+38979249666" aria-label="Copy Viber number" title="Copy Viber number">
-        <img src="{{ url_for('static', filename='images/social/viber.png') }}" alt="Viber">
-      </button>
-    </div>
-    <div id="copyToast" class="copy-toast" role="status" aria-live="polite"></div>
-  </section>
-
-  <section class="ds-auth-panel">
-    <div class="ds-card ds-auth-card">
-      <h2 class="ds-card__title">Client Login</h2>
-      <p class="ds-field__hint" style="margin-bottom:var(--ds-space-5);">Enter your username and password.</p>
-
-      {% if err %}
-        <div class="ds-badge ds-badge--danger ds-auth-alert">
-          {% if lock_seconds %}
-            Too many attempts. Try again in <span id="lock-seconds" data-seconds="{{ lock_seconds }}">{{ lock_seconds }}</span>s.
-          {% else %}
-            {{ err }}
-          {% endif %}
-        </div>
-      {% endif %}
-
-      <form class="ds-auth-form" action="{{ url_for('login') }}" method="POST">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-
-        {{ ds_input("username", label="Username", required=True, id="loginUsername", attrs=('autocomplete="username"' ~ (' disabled' if lock_seconds else ''))) }}
-
-        <div class="ds-field">
-          <label class="ds-field__label" for="loginPassword">Password</label>
-          <div class="password-wrap">
-            <input id="loginPassword" class="ds-input" type="password" name="password" autocomplete="current-password" required {% if lock_seconds %}disabled{% endif %}>
-            <button
-              id="loginPasswordToggle"
-              class="password-toggle"
-              type="button"
-              data-password-target="loginPassword"
-              aria-label="Show password"
-              aria-pressed="false"
-              {% if lock_seconds %}disabled{% endif %}
-            >&#128065;</button>
-          </div>
-        </div>
-
-        <label class="ds-auth-remember">
-          <input type="checkbox" name="remember_me" value="1" {% if lock_seconds %}disabled{% endif %}>
-          Keep me signed in
-        </label>
-
-        {{ ds_button("Log in", type="submit", block=True, disabled=(lock_seconds is defined and lock_seconds), attrs=('id="loginSubmitBtn"')) }}
-      </form>
-
-      <div class="ds-field__hint ds-auth-foot">
-        If you do not have credentials, ask your coach.
-      </div>
-    </div>
-  </section>
+<div class="ui-login__top">
+  <span class="ui-login__brand">{{ app_name }}</span>
+  <div class="ui-lang">
+    <a href="{{ url_for('set_language', code='en', next=request.path) }}" class="{{ 'is-active' if lang == 'en' }}">EN</a>
+    <a href="{{ url_for('set_language', code='mk', next=request.path) }}" class="{{ 'is-active' if lang == 'mk' }}">МК</a>
+  </div>
 </div>
+
+<section class="ui-login__photo" style="background-image:url('{{ url_for('static', filename='images/coach.png') }}')">
+  <div class="ui-login__photo-text">
+    <h1 class="ui-login__headline">{{ app_name }}</h1>
+    <p>{{ t("Training, food and progress in one place.") }}</p>
+  </div>
+</section>
+
+<section class="ui-card ui-login__card">
+  {% if err %}
+    {% if lock_seconds %}
+      <div class="ui-toast ui-toast--bad" role="status">{{ icon("alert", 18) }}<span>{{ t("Too many attempts.") }} {{ t("Try again in {seconds} seconds.", seconds='<b id="lock-seconds" data-seconds="%d">%d</b>'|format(lock_seconds, lock_seconds))|safe }}</span></div>
+    {% else %}
+      <div class="ui-toast ui-toast--bad" role="status">{{ icon("alert", 18) }}<span>{{ t(err) }}</span></div>
+    {% endif %}
+  {% endif %}
+
+  <form class="ui-form" action="{{ url_for('login') }}" method="POST" id="loginForm">
+    {{ csrf() }}
+    {{ field("username", t("Username"), id="loginUsername", required=True, attrs=('autocomplete="username" autocapitalize="none" spellcheck="false"' ~ (' disabled' if lock_seconds else ''))) }}
+    {{ password_field("password", t("Password"), "loginPassword", required=True) }}
+    <label class="ui-check"><input type="checkbox" name="remember_me" value="1" {% if lock_seconds %}disabled{% endif %}>{{ t("Keep me signed in") }}</label>
+    {{ button(t("Log in"), type="submit", block=True, disabled=(lock_seconds is defined and lock_seconds), attrs='id="loginSubmitBtn"') }}
+  </form>
+  <p class="ui-field__hint" style="text-align:center">{{ t("No account yet? Ask your coach for your login.") }}</p>
+</section>
+
+<div class="ui-login__social">
+  <a class="ui-iconbtn" href="https://www.instagram.com/dame.17/?hl=en" target="_blank" rel="noopener noreferrer" aria-label="Instagram">
+    <img src="{{ url_for('static', filename='images/social/instagram.png') }}" alt="" width="20" height="20">
+  </a>
+  <a class="ui-iconbtn" href="https://www.facebook.com/damjan.atanasovski.96/" target="_blank" rel="noopener noreferrer" aria-label="Facebook">
+    <img src="{{ url_for('static', filename='images/social/facebook.png') }}" alt="" width="20" height="20">
+  </a>
+  <a class="ui-iconbtn" href="viber://chat?number=%2B38979249666" aria-label="Viber +389 79 249 666">
+    {{ icon("phone") }}
+  </a>
+  <span class="ui-muted ui-small">+389 79 249 666</span>
+</div>
+
 <script>
   (function () {
-    const copyBtn = document.getElementById("viberCopyButton");
-    const copyToast = document.getElementById("copyToast");
-    if (copyBtn && copyToast) {
-      const number = copyBtn.dataset.copyNumber || "";
-      function showToast(message) {
-        copyToast.textContent = message;
-        copyToast.classList.add("show");
-        window.setTimeout(() => copyToast.classList.remove("show"), 1800);
-      }
-      copyBtn.addEventListener("click", async function () {
-        if (!number) return;
-        try {
-          await navigator.clipboard.writeText(number);
-          showToast("Viber copied: " + number);
-        } catch (e) {
-          showToast("Copy failed. Number: " + number);
-        }
-      });
-    }
-
     const el = document.getElementById("lock-seconds");
     if (!el) return;
-    const form = el.closest(".ds-auth-card")?.querySelector("form");
-    const fields = form ? form.querySelectorAll("input[name='username'], input[name='password'], button[type='submit'], #loginPasswordToggle") : [];
+    const form = document.getElementById("loginForm");
+    const fields = form ? form.querySelectorAll("input, button") : [];
+    fields.forEach(function (f) { if (f.name !== "csrf_token") f.disabled = true; });
     let seconds = Number(el.dataset.seconds || 0);
     if (!Number.isFinite(seconds) || seconds <= 0) return;
-    const timer = setInterval(() => {
+    const timer = setInterval(function () {
       seconds -= 1;
+      el.textContent = String(Math.max(seconds, 0));
       if (seconds <= 0) {
-        el.textContent = "0";
-        fields.forEach((field) => { field.disabled = false; });
+        fields.forEach(function (f) { f.disabled = false; });
         clearInterval(timer);
-        return;
       }
-      el.textContent = String(seconds);
     }, 1000);
   })();
 </script>

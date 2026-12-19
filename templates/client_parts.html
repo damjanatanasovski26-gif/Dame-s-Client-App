@@ -1,0 +1,63 @@
+{% from "ui.html" import icon, button, pill, csrf %}
+
+{# A row on the client overview that opens one of the client's sub-pages. #}
+{% macro section_link(href, icon_name, title, sub="") -%}
+<a class="ui-section ui-section__link" href="{{ href }}" data-ds-nav>
+  <span class="ui-section__icon">{{ icon(icon_name) }}</span>
+  <span class="ui-row__main">
+    <span class="ui-row__title">{{ title }}</span>
+    {% if sub %}<span class="ui-row__sub">{{ sub }}</span>{% endif %}
+  </span>
+  <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+</a>
+{%- endmacro %}
+
+{% macro appointment_tone(status) -%}
+{{ {"confirmed": "good", "completed": "", "cancelled": "bad"}.get(status, "warn") }}
+{%- endmacro %}
+
+{# One appointment with the actions the viewer can take on it. #}
+{% macro appointment_row(a, client, is_admin, return_to="") -%}
+<div class="ui-row">
+  <span class="ui-section__icon">{{ icon("calendar") }}</span>
+  <div class="ui-row__main">
+    <span class="ui-row__title">{{ weekday_name(a.scheduled_for.date())[:3] }}, {{ short_date(a.scheduled_for) }} · {{ a.scheduled_for.strftime("%H:%M") }}</span>
+    <span class="ui-row__sub">{{ pill(t(a.status|capitalize), appointment_tone(a.status)|trim) }}{% if a.note %} {{ a.note }}{% endif %}</span>
+  </div>
+  <div class="ui-row__end">
+    {% if is_admin %}
+      {% if a.status == "requested" and a.created_by_role == "client" %}
+        <form action="{{ url_for('update_appointment_status', client_id=client.id, appointment_id=a.id) }}" method="POST">
+          {{ csrf() }}<input type="hidden" name="status" value="confirmed">
+          {% if return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
+          {{ button(t("Confirm"), type="submit", size="sm") }}
+        </form>
+      {% endif %}
+      <details class="ui-menu">
+        <summary class="ui-iconbtn" aria-label="{{ t('More') }}">{{ icon("more") }}</summary>
+        <div class="ui-menu__panel">
+          {% for st in ("confirmed", "completed", "cancelled") if st != a.status %}
+            <form action="{{ url_for('update_appointment_status', client_id=client.id, appointment_id=a.id) }}" method="POST">
+              {{ csrf() }}<input type="hidden" name="status" value="{{ st }}">
+              {% if return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
+              <button type="submit" class="ui-menu__item">{{ icon("check" if st != "cancelled" else "close") }}{{ t("Mark " ~ st) }}</button>
+            </form>
+          {% endfor %}
+          <div class="ui-menu__sep"></div>
+          <form action="{{ url_for('delete_appointment', client_id=client.id, appointment_id=a.id) }}" method="POST" data-ds-confirm="{{ t('Delete this appointment?') }}">
+            {{ csrf() }}
+            <button type="submit" class="ui-menu__item ui-menu__item--danger">{{ icon("trash") }}{{ t("Delete") }}</button>
+          </form>
+        </div>
+      </details>
+    {% elif a.status == "requested" and a.created_by_role == "admin" %}
+      <form action="{{ url_for('respond_appointment', client_id=client.id, appointment_id=a.id) }}" method="POST">
+        {{ csrf() }}<input type="hidden" name="status" value="confirmed">
+        {% if return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
+        {{ button(t("Confirm"), type="submit", size="sm") }}
+      </form>
+      {{ button(t("Can't make it"), variant="secondary", size="sm", attrs='data-ds-modal-open="cancelAppt' ~ a.id ~ '"') }}
+    {% endif %}
+  </div>
+</div>
+{%- endmacro %}

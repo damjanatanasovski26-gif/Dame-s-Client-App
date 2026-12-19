@@ -1,214 +1,146 @@
-{% from "components.html" import ds_card, ds_button, ds_icon, ds_badge, ds_file_input %}
-
-{% call ds_card(title="Import Strength Data") %}
-  <p class="ds-field__hint" style="margin-bottom:var(--ds-space-3);">Upload a Lyfta or Hevy export and replace current imported lift history for this client.</p>
-  <form action="{{ url_for('import_strength_data', client_id=client.id) }}" method="POST" enctype="multipart/form-data">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div style="margin-bottom:var(--ds-space-3);">
-      {{ ds_file_input("strength_csv", id="strengthCsvFile", accept=".csv,.xlsx,.xlsm,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", required=True, label="Choose CSV / Excel File") }}
-    </div>
-    {{ ds_button("Import Export", type="submit", block=True) }}
-  </form>
-{% endcall %}
+{% from "ui.html" import icon, button, pill, csrf %}
 
 {% if strength_summary.exercises %}
-  {% call ds_card(title="Poster Settings") %}
-    <form action="{{ url_for('strength_poster_png', client_id=client.id) }}" method="GET" id="posterConfigForm" data-no-ajax>
-      <div class="ds-badge" style="margin-bottom:var(--ds-space-4);">
-        Imported range: {{ strength_poster.start_date.strftime("%d/%m/%Y") }} &ndash; {{ strength_poster.end_date.strftime("%d/%m/%Y") }}
-      </div>
-
-      <label class="ds-field__label" style="display:block; margin-bottom:var(--ds-space-2);">Choose up to 6 lifts</label>
-      <input class="ds-input" type="search" id="strengthLiftSearch" placeholder="Search for exercise" autocomplete="off" style="margin-bottom:var(--ds-space-3);">
-
-      <div class="ds-field__hint" style="display:flex; justify-content:space-between; margin-bottom:var(--ds-space-2);">
-        <b id="strengthPickerCount" style="color:var(--ds-text);">{{ strength_poster.available_exercises|length }} imported exercises</b>
-        <span id="strengthPickerHint">Showing top progress lifts</span>
-      </div>
-      <div class="ds-strength-results" id="strengthSearchResults"></div>
-
-      <div class="ds-chip-row" id="selectedPosterLifts"></div>
-      <div id="posterLiftHiddenInputs"></div>
-
-      <div style="margin-top:var(--ds-space-4);">
-        {{ ds_button("Download Poster Card", type="submit", icon="chart", block=True) }}
-      </div>
-    </form>
-  {% endcall %}
-
-  <div class="ds-metric-grid" style="margin-bottom:var(--ds-space-4);">
-    <div class="ds-metric-tile"><span>Weeks</span><b>{{ strength_poster.weeks }}</b></div>
-    <div class="ds-metric-tile"><span>Bodyweight Start</span><b>{% if strength_poster.before_weight is not none %}{{ strength_poster.before_weight }}{% else %}-{% endif %}</b></div>
-    <div class="ds-metric-tile"><span>Bodyweight End</span><b>{% if strength_poster.after_weight is not none %}{{ strength_poster.after_weight }}{% else %}-{% endif %}</b></div>
+  <div class="ui-stats ui-stats--3">
+    <div class="ui-stat"><span class="ui-label">{{ t("Weeks") }}</span><span class="ui-stat__value">{{ strength_poster.weeks }}</span></div>
+    <div class="ui-stat"><span class="ui-label">{{ t("Start") }}</span><span class="ui-stat__value">{% if strength_poster.before_weight is not none %}{{ "%.1f"|format(strength_poster.before_weight) }}<small> kg</small>{% else %}–{% endif %}</span></div>
+    <div class="ui-stat"><span class="ui-label">{{ t("Now") }}</span><span class="ui-stat__value">{% if strength_poster.after_weight is not none %}{{ "%.1f"|format(strength_poster.after_weight) }}<small> kg</small>{% else %}–{% endif %}</span></div>
   </div>
 
-  {% call ds_card(title="Lift Comparison", eyebrow="Weakest to Strongest") %}
+  <section class="ui-card" aria-labelledby="liftsTitle">
+    <div class="ui-card__head">
+      <span class="ui-card__title" id="liftsTitle">{{ t("Lift progress") }}</span>
+      <span class="ui-muted ui-small">{{ short_date(strength_poster.start_date) }} – {{ short_date(strength_poster.end_date) }} {{ strength_poster.end_date.year }}</span>
+    </div>
     {% if strength_poster.rows %}
-      <div class="ds-item-list">
-        {% for row in strength_poster.rows %}
-          <div class="ds-item-card">
-            <div class="ds-item-card__top">
-              <div class="ds-item-card__title">{{ row.exercise }}</div>
-              {{ ds_badge((row.delta|round(1)|string) ~ " kg (" ~ (row.pct|round(1)|string) ~ "%)", variant=("success" if row.delta > 0 else "neutral")) }}
+      {% set max_pct = (strength_poster.rows|map(attribute="pct")|max) or 1 %}
+      <div class="ui-rows">
+        {% for row in strength_poster.rows|reverse %}
+          <div class="ui-row ui-lift">
+            <div class="ui-row__main">
+              <span class="ui-row__title">{{ row.exercise }}</span>
+              <span class="ui-lift__nums num">{{ row.start }} <span class="ui-muted">→</span> {{ row.end }} kg</span>
+              <span class="ui-row__sub">{{ row.start_reps }} {{ t("reps") }} {{ short_date(row.start_date) }} · {{ row.end_reps }} {{ t("reps") }} {{ short_date(row.end_date) }}</span>
+              <div class="ui-bar"><i style="width:{{ [[row.pct / max_pct * 100, 0]|max, 100]|min if max_pct > 0 else 0 }}%"></i></div>
             </div>
-            <div class="ds-measure-grid" style="grid-template-columns:1fr 1fr;">
-              <div><span>Lowest</span><b>{{ row.start }} kg &times; {{ row.start_reps }}</b><div class="ds-field__hint">{{ row.start_date.strftime("%d/%m/%Y") }}</div></div>
-              <div><span>Highest</span><b>{{ row.end }} kg &times; {{ row.end_reps }}</b><div class="ds-field__hint">{{ row.end_date.strftime("%d/%m/%Y") }}</div></div>
-            </div>
+            {{ pill(("+" if row.delta > 0 else "") ~ row.delta|round(1) ~ " kg · " ~ ("+" if row.pct > 0 else "") ~ row.pct|round(1) ~ "%", "good" if row.delta > 0 else "plain") }}
           </div>
         {% endfor %}
       </div>
     {% else %}
-      <div class="ds-empty">No comparable lift data in this date range.</div>
+      <div class="ui-empty">{{ icon("strength") }}<span>{{ t("No lifts to compare in this range.") }}</span></div>
     {% endif %}
-  {% endcall %}
+  </section>
+
+  <section class="ui-card" aria-labelledby="posterTitle">
+    <span class="ui-card__title" id="posterTitle">{{ t("Progress poster") }}</span>
+    <p class="ui-muted ui-small">{{ t("Pick up to 6 lifts for a shareable image. The strongest gains are suggested first.") }}</p>
+    <form action="{{ url_for('strength_poster_png', client_id=client.id) }}" method="GET" id="posterForm" data-no-ajax class="ui-form">
+      <div class="ui-chips" id="posterChips"></div>
+      <div id="posterHidden"></div>
+      <div class="ui-search">
+        {{ icon("search") }}
+        <input class="ui-input" type="search" id="liftSearch" placeholder="{{ t('Search exercises') }}" autocomplete="off" aria-label="{{ t('Search exercises') }}">
+      </div>
+      <div class="ui-rows" id="liftResults"></div>
+      {{ button(t("Download poster"), type="submit", icon_name="download", block=True) }}
+    </form>
+  </section>
 {% else %}
-  {% call ds_card(title="Strength Progress") %}
-    <div class="ds-empty-icon">
-      {{ ds_icon("dumbbell", 32) }}
-      <span>No imported strength data yet. Upload a Lyfta or Hevy export first.</span>
-    </div>
-  {% endcall %}
+  <section class="ui-card">
+    <div class="ui-empty">{{ icon("strength") }}<span>{{ t("No strength data yet. Import a Lyfta or Hevy export to see lift progress and make a poster.") }}</span></div>
+  </section>
 {% endif %}
+
+<details class="ui-section"{% if not strength_summary.exercises %} open{% endif %}>
+  <summary>
+    <span class="ui-section__icon">{{ icon("upload") }}</span>
+    <span class="ui-row__main">
+      <span class="ui-row__title">{{ t("Import workout export") }}</span>
+      <span class="ui-row__sub">{{ t("Lyfta or Hevy, CSV or Excel") }}</span>
+    </span>
+    <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  </summary>
+  <div class="ui-section__body">
+    <form class="ui-form" action="{{ url_for('import_strength_data', client_id=client.id) }}" method="POST" enctype="multipart/form-data"
+          {% if strength_summary.exercises %}data-ds-confirm="{{ t('This replaces the strength history imported for {name}. Continue?', name=client.name.split()[0]) }}"{% endif %}>
+      {{ csrf() }}
+      <input class="ui-input" type="file" id="strengthFile" name="strength_csv" accept=".csv,.xlsx,.xlsm,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+      {% if strength_summary.exercises %}<p class="ui-field__hint">{{ t("Importing replaces the current strength history for this client.") }}</p>{% endif %}
+      {{ button(t("Import"), type="submit", block=True) }}
+    </form>
+  </div>
+</details>
 
 {% if strength_summary.exercises %}
 <script>
   (function () {
-    const searchInput = document.getElementById("strengthLiftSearch");
-    const resultsWrap = document.getElementById("strengthSearchResults");
-    const chipsWrap = document.getElementById("selectedPosterLifts");
-    const hiddenWrap = document.getElementById("posterLiftHiddenInputs");
-    const pickerHint = document.getElementById("strengthPickerHint");
-    if (!searchInput || !resultsWrap || !chipsWrap || !hiddenWrap) return;
-
-    const allExercises = {{ strength_poster.available_exercises|tojson }};
-    const rankedExercises = {{ strength_poster.rows|map(attribute='exercise')|list|tojson }};
-    const initialSelected = {{ strength_poster_selected_lifts|tojson }};
+    const search = document.getElementById("liftSearch");
+    const results = document.getElementById("liftResults");
+    const chips = document.getElementById("posterChips");
+    const hidden = document.getElementById("posterHidden");
+    if (!search || !results || !chips || !hidden) return;
+    const all = {{ strength_poster.available_exercises|tojson }};
+    const ranked = {{ strength_poster.rows|map(attribute='exercise')|list|tojson }};
+    const initial = {{ strength_poster_selected_lifts|tojson }};
+    const T = {{ {"add": t("Add"), "remove": t("Remove"), "none": t("No matching exercise."), "full": t("6 lifts chosen. Remove one to add another.")}|tojson }};
     const selected = [];
+    const same = function (a, b) { return a.toLowerCase() === b.toLowerCase(); };
+    const has = function (list, v) { return list.some(function (x) { return same(x, v); }); };
 
-    function containsIgnoreCase(list, value) {
-      return list.some(function (item) {
-        return item.toLowerCase() === value.toLowerCase();
-      });
-    }
-
-    function syncHidden() {
-      hiddenWrap.innerHTML = "";
-      selected.forEach(function (lift) {
+    function sync() {
+      hidden.innerHTML = "";
+      chips.innerHTML = "";
+      selected.forEach(function (lift, i) {
         const input = document.createElement("input");
-        input.type = "hidden";
-        input.name = "poster_lifts";
-        input.value = lift;
-        hiddenWrap.appendChild(input);
+        input.type = "hidden"; input.name = "poster_lifts"; input.value = lift;
+        hidden.appendChild(input);
+        const chip = document.createElement("button");
+        chip.type = "button"; chip.className = "ui-chip";
+        chip.setAttribute("aria-label", T.remove + " " + lift);
+        chip.textContent = lift;
+        chip.addEventListener("click", function () { selected.splice(i, 1); sync(); render(); });
+        chips.appendChild(chip);
       });
     }
-
-    function renderChips() {
-      chipsWrap.innerHTML = "";
-      selected.forEach(function (lift, idx) {
-        const chip = document.createElement("div");
-        chip.className = "ds-badge ds-badge--accent ds-chip";
-        const text = document.createElement("span");
-        text.textContent = lift;
-        const remove = document.createElement("button");
-        remove.type = "button";
-        remove.setAttribute("aria-label", "Remove " + lift);
-        remove.textContent = "×";
-        remove.addEventListener("click", function () {
-          selected.splice(idx, 1);
-          renderChips();
-          syncHidden();
-          renderResults();
-        });
-        chip.appendChild(text);
-        chip.appendChild(remove);
-        chipsWrap.appendChild(chip);
-      });
+    function add(lift) {
+      const exact = all.find(function (x) { return same(x, lift); });
+      if (!exact || has(selected, exact) || selected.length >= 6) return;
+      selected.push(exact);
+      search.value = "";
+      sync(); render();
     }
-
-    function addLift(lift) {
-      if (!lift) return;
-      if (!containsIgnoreCase(allExercises, lift)) return;
-      if (containsIgnoreCase(selected, lift)) return;
-      if (selected.length >= 6) return;
-      const canonical = allExercises.find(function (item) {
-        return item.toLowerCase() === lift.toLowerCase();
-      }) || lift;
-      selected.push(canonical);
-      searchInput.value = "";
-      renderChips();
-      syncHidden();
-      renderResults();
-    }
-
-    function renderResults() {
-      const query = (searchInput.value || "").trim().toLowerCase();
-      const source = query ? allExercises : rankedExercises.concat(allExercises);
+    function render() {
+      const q = search.value.trim().toLowerCase();
       const seen = [];
-      const filtered = source.filter(function (item) {
-        if (containsIgnoreCase(seen, item)) return false;
-        seen.push(item);
-        if (containsIgnoreCase(selected, item)) return false;
-        if (!query) return true;
-        return item.toLowerCase().indexOf(query) !== -1;
-      }).slice(0, query ? 12 : 6);
-
-      if (pickerHint) {
-        pickerHint.textContent = query ? "Matching imported exercises" : "Showing top progress lifts";
+      const list = (q ? all : ranked.concat(all)).filter(function (x) {
+        if (has(seen, x)) return false;
+        seen.push(x);
+        return !has(selected, x) && (!q || x.toLowerCase().indexOf(q) !== -1);
+      }).slice(0, q ? 12 : 5);
+      results.innerHTML = "";
+      if (selected.length >= 6) {
+        const p = document.createElement("p"); p.className = "ui-field__hint"; p.textContent = T.full; results.appendChild(p); return;
       }
-
-      resultsWrap.innerHTML = "";
-      if (!filtered.length) {
-        const empty = document.createElement("div");
-        empty.className = "ds-empty";
-        empty.textContent = query ? "No matching exercise." : "No more exercises available.";
-        resultsWrap.appendChild(empty);
-        return;
+      if (!list.length) {
+        const p = document.createElement("p"); p.className = "ui-field__hint"; p.textContent = T.none; results.appendChild(p); return;
       }
-
-      filtered.forEach(function (item) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "ds-strength-result";
-        const name = document.createElement("b");
-        name.textContent = item;
-        const note = document.createElement("span");
-        note.textContent = "Tap to add";
-        button.appendChild(name);
-        button.appendChild(note);
-        button.addEventListener("click", function () {
-          addLift(item);
-        });
-        resultsWrap.appendChild(button);
+      list.forEach(function (x) {
+        const row = document.createElement("button");
+        row.type = "button"; row.className = "ui-row";
+        const main = document.createElement("span"); main.className = "ui-row__main";
+        const title = document.createElement("span"); title.className = "ui-row__title"; title.textContent = x;
+        main.appendChild(title);
+        const addTxt = document.createElement("span"); addTxt.className = "ui-card__link"; addTxt.textContent = "+ " + T.add;
+        row.append(main, addTxt);
+        row.addEventListener("click", function () { add(x); });
+        results.appendChild(row);
       });
     }
-
-    searchInput.addEventListener("input", renderResults);
-    searchInput.addEventListener("keydown", function (event) {
-      if (event.key !== "Enter") return;
-      event.preventDefault();
-      const query = (searchInput.value || "").trim();
-      if (!query) return;
-      const exact = allExercises.find(function (item) {
-        return item.toLowerCase() === query.toLowerCase();
-      });
-      if (exact) addLift(exact);
-    });
-
-    initialSelected.forEach(function (item) {
-      if (!item) return;
-      if (selected.length >= 6) return;
-      const exact = allExercises.find(function (exercise) {
-        return exercise.toLowerCase() === item.toLowerCase();
-      });
-      if (exact && !containsIgnoreCase(selected, exact)) {
-        selected.push(exact);
-      }
-    });
-
-    renderChips();
-    syncHidden();
-    renderResults();
+    search.addEventListener("input", render);
+    search.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); add(search.value.trim()); } });
+    initial.forEach(function (x) { if (x) add(x); });
+    sync(); render();
   })();
 </script>
 {% endif %}

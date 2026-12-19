@@ -1,0 +1,179 @@
+{# Action sheets for a client page. Included once by client.html on every view.
+   On the overview, forms carry return_to=overview so they come back there (see return_to_overview). #}
+{% from "ui.html" import icon, button, sheet, field, csrf %}
+{% set rt %}{% if tab == "overview" %}<input type="hidden" name="return_to" value="overview">{% endif %}{% endset %}
+
+{% call sheet("logSessionSheet", t("Log session")) %}
+  <form class="ui-form" action="{{ url_for('add_session', client_id=client.id) }}" method="POST">
+    {{ csrf() }}{{ rt }}
+    <p class="ui-sheet__text">{{ t("{used} of {allowed} sessions", used=used_this_week, allowed=allowed) }} · {{ t("this week") }}</p>
+    {{ field("session_date", t("Date"), type="date", id="sessionDate", value=today.isoformat(), attrs='max="' ~ today.isoformat() ~ '"') }}
+    {{ field("note", t("Note"), id="sessionNote", placeholder=t("e.g. Push day"), hint=t("Optional"), attrs='maxlength="200"') }}
+    {{ button(t("Log session"), type="submit", block=True) }}
+  </form>
+{% endcall %}
+
+{% call sheet("addWeightSheet", t("Log weight")) %}
+  <form class="ui-form" action="{{ url_for('add_measurement', client_id=client.id) }}" method="POST">
+    {{ csrf() }}{{ rt }}
+    {{ field("weight", t("Weight (kg)"), id="quickWeight", placeholder=(weight_latest.weight if weight_latest else "80.0"), required=True, attrs='inputmode="decimal" autocomplete="off"', hint=(t("Last entry {kg} kg", kg=weight_latest.weight) if weight_latest else None)) }}
+    {{ button(t("Save weight"), type="submit", block=True) }}
+  </form>
+{% endcall %}
+
+{% call sheet("addNoteSheet", t("Add note")) %}
+  <form class="ui-form" action="{{ url_for('add_client_note', client_id=client.id) }}" method="POST">
+    {{ csrf() }}{{ rt }}
+    <div class="ui-field">
+      <label class="ui-field__label" for="noteText">{{ t("Note") }}</label>
+      <textarea id="noteText" class="ui-textarea" name="text" maxlength="500" required></textarea>
+    </div>
+    {% if is_admin %}
+      <label class="ui-check"><input type="checkbox" name="is_private" value="1" checked>{{ t("Only visible to me") }}</label>
+    {% endif %}
+    {{ button(t("Save note"), type="submit", block=True) }}
+  </form>
+{% endcall %}
+
+{% call sheet("addAppointmentSheet", t("Add appointment") if is_admin else t("Request appointment")) %}
+  <form class="ui-form" action="{{ url_for('add_appointment', client_id=client.id) }}" method="POST">
+    {{ csrf() }}{{ rt }}
+    {{ field("scheduled_for", t("Date and time"), type="datetime-local", id="apptWhen", required=True, attrs='min="' ~ today.isoformat() ~ 'T00:00"') }}
+    {{ field("note", t("Note"), id="apptNote", hint=t("Optional"), attrs='maxlength="200"') }}
+    <p class="ui-field__hint">{{ t("Your client confirms it in the app.") if is_admin else t("Your coach confirms it in the app.") }}</p>
+    {{ button(t("Add appointment") if is_admin else t("Send request"), type="submit", block=True) }}
+  </form>
+{% endcall %}
+
+{% call sheet("addGoalSheet", t("Add goal")) %}
+  <form class="ui-form" action="{{ url_for('add_client_goal', client_id=client.id) }}" method="POST">
+    {{ csrf() }}{{ rt }}
+    {{ field("title", t("Goal"), id="goalTitle", placeholder=t("e.g. Reach 80 kg by summer"), required=True, attrs='maxlength="120"') }}
+    {{ button(t("Add goal"), type="submit", block=True) }}
+  </form>
+{% endcall %}
+
+{% if not is_admin %}
+  {% for a in upcoming_appointments if a.status == "requested" and a.created_by_role == "admin" %}
+    {% call sheet("cancelAppt" ~ a.id, t("Can't make it")) %}
+      <form class="ui-form" action="{{ url_for('respond_appointment', client_id=client.id, appointment_id=a.id) }}" method="POST">
+        {{ csrf() }}{{ rt }}<input type="hidden" name="status" value="cancelled">
+        <p class="ui-sheet__text">{{ weekday_name(a.scheduled_for.date()) }}, {{ short_date(a.scheduled_for) }} · {{ a.scheduled_for.strftime("%H:%M") }}</p>
+        <div class="ui-field">
+          <label class="ui-field__label" for="cancelReason{{ a.id }}">{{ t("Tell your coach why") }}</label>
+          <textarea id="cancelReason{{ a.id }}" class="ui-textarea" name="cancel_reason" maxlength="500" required></textarea>
+        </div>
+        {{ button(t("Send"), type="submit", variant="danger", block=True) }}
+      </form>
+    {% endcall %}
+  {% endfor %}
+{% endif %}
+
+{% if is_admin %}
+  {% call sheet("editClientSheet", t("Edit details")) %}
+    <form class="ui-form" action="{{ url_for('update_client_admin', client_id=client.id) }}" method="POST">
+      {{ csrf() }}
+      {{ field("name", t("Full name"), value=client.name, id="editName", required=True, attrs='maxlength="100"') }}
+      {{ field("phone", t("Phone"), value=client.phone or "", id="editPhone", type="tel", attrs='inputmode="tel"') }}
+      {{ field("plan", t("Training plan"), value=client.plan or "", id="editPlan", attrs='maxlength="50"') }}
+      {{ field("weekly", t("Sessions per week without a payment"), value=client.weekly_sessions or 0, id="editWeekly", type="number", attrs='min="0" max="14" inputmode="numeric"', hint=t("Payments set this automatically. Currently {n} per week.", n=sessions_per_week or 0)) }}
+      {{ button(t("Save"), type="submit", block=True) }}
+    </form>
+  {% endcall %}
+
+  {% call sheet("addPaymentSheet", t("Add payment")) %}
+    {% set next_start = (current_status.paid_until if current_status and current_status.days_left >= -14 else today) %}
+    <form class="ui-form" action="{{ url_for('add_payment', client_id=client.id) }}" method="POST" id="paymentForm">
+      {{ csrf() }}{{ rt }}
+      {{ field("start_date", t("Starts"), type="date", id="payStart", value=next_start.isoformat(), required=True) }}
+
+      <div class="ui-field">
+        <span class="ui-field__label">{{ t("Plan") }}</span>
+        <div class="ui-seg" role="radiogroup">
+          <input type="radio" name="plan_type" id="payPlan5" value="5000" checked><label for="payPlan5">5,000 · 3×</label>
+          <input type="radio" name="plan_type" id="payPlan7" value="7000"><label for="payPlan7">7,000 · 5×</label>
+          <input type="radio" name="plan_type" id="payPlanC" value="custom"><label for="payPlanC">{{ t("Custom") }}</label>
+        </div>
+      </div>
+
+      <div class="ui-field" data-pay-standard>
+        <span class="ui-field__label">{{ t("Months") }}</span>
+        <div class="ui-seg" role="radiogroup">
+          {% for m in (1, 2, 3, 6) %}
+            <input type="radio" name="std_months" id="payMonths{{ m }}" value="{{ m }}"{% if m == 1 %} checked{% endif %}><label for="payMonths{{ m }}">{{ m }}</label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="ui-fields-2" data-pay-custom hidden>
+        {{ field("custom_months", t("Months"), id="payCustomMonths", type="number", value="1", attrs='min="1" inputmode="numeric"') }}
+        {{ field("custom_sessions_per_week", t("Sessions per week"), id="payCustomSessions", type="number", value="3", attrs='min="1" max="14" inputmode="numeric"') }}
+      </div>
+      <div data-pay-custom hidden>
+        {{ field("amount_paid", t("Amount paid (MKD)"), id="payAmount", type="number", value="5000", required=True, attrs='min="1" step="1" inputmode="numeric"') }}
+      </div>
+
+      {{ field("note", t("Note"), id="payNote", placeholder=t("e.g. cash, bank transfer"), hint=t("Optional"), attrs='maxlength="200"') }}
+
+      <div class="ui-pay-total">
+        <span class="ui-label">{{ t("Total") }}</span>
+        <span class="num" id="payTotal">5,000 MKD</span>
+      </div>
+      <p class="ui-field__hint" id="payCovers"></p>
+      {{ button(t("Save payment"), type="submit", block=True) }}
+    </form>
+  {% endcall %}
+
+  {% if current_status %}
+    {% call sheet("adjustDueSheet", t("Change due date")) %}
+      <form class="ui-form" action="{{ url_for('adjust_current_payment_due', client_id=client.id) }}" method="POST">
+        {{ csrf() }}
+        <p class="ui-sheet__text">{{ t("Currently due {date}.", date=short_date(current_status.paid_until) ~ " " ~ current_status.paid_until.year) }}</p>
+        {{ field("new_due_date", t("New due date"), type="date", id="dueNew", value=current_status.paid_until.isoformat(), required=True) }}
+        {{ button(t("Save due date"), type="submit", block=True) }}
+      </form>
+    {% endcall %}
+  {% endif %}
+
+  <script>
+    (function () {
+      const form = document.getElementById("paymentForm");
+      if (!form) return;
+      const amount = document.getElementById("payAmount");
+      const start = document.getElementById("payStart");
+      const total = document.getElementById("payTotal");
+      const covers = document.getElementById("payCovers");
+      const customMonths = document.getElementById("payCustomMonths");
+      const coversText = {{ t("Covers {start} to {end}.")|tojson }};
+      const monthNames = {{ [month_name(1)[:3], month_name(2)[:3], month_name(3)[:3], month_name(4)[:3], month_name(5)[:3], month_name(6)[:3], month_name(7)[:3], month_name(8)[:3], month_name(9)[:3], month_name(10)[:3], month_name(11)[:3], month_name(12)[:3]]|tojson }};
+
+      function addMonths(d, n) {
+        const r = new Date(d.getFullYear(), d.getMonth() + n, 1);
+        const last = new Date(r.getFullYear(), r.getMonth() + 1, 0).getDate();
+        r.setDate(Math.min(d.getDate(), last));
+        return r;
+      }
+      function fmt(d) { return d.getDate() + " " + monthNames[d.getMonth()] + " " + d.getFullYear(); }
+
+      function update() {
+        const plan = form.querySelector("input[name=plan_type]:checked").value;
+        const custom = plan === "custom";
+        form.querySelectorAll("[data-pay-custom]").forEach(function (el) { el.hidden = !custom; });
+        form.querySelectorAll("[data-pay-standard]").forEach(function (el) { el.hidden = custom; });
+        let n;
+        if (custom) {
+          n = Number(customMonths.value) || 0;
+        } else {
+          n = Number(form.querySelector("input[name=std_months]:checked").value);
+          amount.value = String(n * Number(plan));
+        }
+        total.textContent = (Number(amount.value) || 0).toLocaleString("en-US") + " MKD";
+        const s = start.value ? new Date(start.value + "T00:00:00") : null;
+        covers.textContent = s && n > 0 ? coversText.replace("{start}", fmt(s)).replace("{end}", fmt(addMonths(s, n))) : "";
+      }
+      form.addEventListener("input", update);
+      form.addEventListener("change", update);
+      update();
+    })();
+  </script>
+{% endif %}

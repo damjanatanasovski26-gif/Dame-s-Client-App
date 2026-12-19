@@ -1,103 +1,67 @@
-{% from "components.html" import ds_icon %}
+{% from "ui.html" import icon %}
 <!DOCTYPE html>
-<html>
+<html lang="{{ lang }}" data-theme="light">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#0f1f33" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#F4EFE3" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Damjan's Client App" />
-  <title>{{ title or "Damjan's Client App" }}</title>
-  <link rel="manifest" href="{{ url_for('pwa_manifest') }}?v=4">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="{{ app_name }}" />
+  <title>{{ (title ~ " · " ~ app_name) if title else app_name }}</title>
+  <link rel="manifest" href="{{ url_for('pwa_manifest') }}?v=5">
   <link rel="icon" href="{{ url_for('static', filename='images/barbell.png') }}?v=2">
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='images/barbell.png') }}?v=2">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ asset_v('style.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}?v={{ asset_v('css/tokens.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/components.css') }}?v={{ asset_v('css/components.css') }}">
+  <link rel="preload" href="{{ url_for('static', filename='fonts/SofiaSansCondensed-Variable.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{{ url_for('static', filename='fonts/Manrope-Variable.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v={{ asset_v('css/app.css') }}">
 </head>
-<body class="{{ page_class or '' }}">
-  <button id="themeToggle" class="ds-icon-btn ds-theme-toggle" type="button" aria-label="Toggle dark mode">
-    <span class="ds-theme-icon sun" aria-hidden="true">&#9728;</span>
-    <span class="ds-theme-icon moon" aria-hidden="true">&#9790;</span>
-  </button>
-  <button id="installAppBtn" class="ds-btn ds-btn--secondary ds-btn--sm ds-install-btn" type="button" hidden>Install App</button>
-  <div id="installPromptModal" class="ds-modal-backdrop" hidden>
-    <div class="ds-modal" role="dialog" aria-modal="true" aria-labelledby="installPromptTitle">
-      <h3 class="ds-modal__title" id="installPromptTitle">Install Damjan's Client App?</h3>
-      <p id="installPromptMessage" class="ds-field__hint">
-        Add Damjan's Client App to your home screen for faster access and an app-like experience.
-      </p>
-      <div class="ds-modal__actions">
-        <button id="installPromptConfirm" type="button" class="ds-btn ds-btn--primary">Yes, Install</button>
-        <button id="installPromptLater" type="button" class="ds-btn ds-btn--secondary">Maybe Later</button>
-      </div>
-    </div>
-  </div>
-  <div id="installHelpToast" class="ds-toast" hidden></div>
-
-  <div id="dsConfirmModal" class="ds-modal-backdrop" data-ds-modal>
-    <div class="ds-modal ds-confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="dsConfirmTitle">
-      <div class="ds-confirm-modal__icon">{{ ds_icon("alert-triangle", 28) }}</div>
-      <h3 class="ds-modal__title" id="dsConfirmTitle">Are you sure?</h3>
-      <p class="ds-field__hint" id="dsConfirmMessage"></p>
-      <div class="ds-modal__actions">
-        <button type="button" class="ds-btn ds-btn--secondary" id="dsConfirmCancel" data-ds-modal-close>Cancel</button>
-        <button type="button" class="ds-btn ds-btn--danger" id="dsConfirmOk">Confirm</button>
+<body class="ui {{ 'ui--no-nav ' if no_nav else '' }}{{ page_class or '' }}">
+  <div id="installPromptModal" class="ui-sheet-backdrop" data-ds-modal>
+    <div class="ui-sheet" role="dialog" aria-modal="true" aria-labelledby="installPromptTitle">
+      <div class="ui-sheet__grabber"></div>
+      <h2 class="ui-sheet__title" id="installPromptTitle">{{ t("Install {app}?", app=app_name) }}</h2>
+      <p id="installPromptMessage" class="ui-sheet__text">{{ t("Add {app} to your home screen for faster access.", app=app_name) }}</p>
+      <div class="ui-sheet__actions">
+        <button id="installPromptLater" type="button" class="ui-btn ui-btn--secondary">{{ t("Maybe later") }}</button>
+        <button id="installPromptConfirm" type="button" class="ui-btn ui-btn--primary">{{ t("Yes, install") }}</button>
       </div>
     </div>
   </div>
 
-  <div id="dsPageRoot" class="container">
+  <div id="dsConfirmModal" class="ui-sheet-backdrop ui-sheet--center" data-ds-modal>
+    <div class="ui-sheet" role="alertdialog" aria-modal="true" aria-labelledby="dsConfirmTitle">
+      <div class="ui-sheet__grabber"></div>
+      <div class="ui-sheet__icon">{{ icon("alert") }}</div>
+      <h2 class="ui-sheet__title" id="dsConfirmTitle">{{ t("Are you sure?") }}</h2>
+      <p class="ui-sheet__text" id="dsConfirmMessage"></p>
+      <div class="ui-sheet__actions">
+        <button type="button" class="ui-btn ui-btn--secondary" id="dsConfirmCancel" data-ds-modal-close>{{ t("Cancel") }}</button>
+        <button type="button" class="ui-btn ui-btn--danger" id="dsConfirmOk">{{ t("Confirm") }}</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="dsPageRoot">
     {% block content %}{% endblock %}
+    {% if not no_nav %}
+      {% set active = nav or "" %}
+      <nav class="ui-nav" aria-label="Main">
+        <div class="ui-nav__inner">
+        {% if viewer_is_admin %}
+          <a href="{{ url_for('index') }}" data-ds-nav class="{{ 'is-active' if active == 'home' }}"><span class="ui-nav__icon">{{ icon("home") }}</span>{{ t("Home") }}</a>
+          <a href="{{ url_for('budget_tracker') }}" data-ds-nav class="{{ 'is-active' if active == 'money' }}"><span class="ui-nav__icon">{{ icon("wallet") }}</span>{{ t("Money") }}</a>
+          <a href="{{ url_for('settings_page') }}" data-ds-nav class="{{ 'is-active' if active == 'settings' }}"><span class="ui-nav__icon">{{ icon("settings") }}</span>{{ t("Settings") }}</a>
+        {% elif viewer_client_id %}
+          <a href="{{ url_for('client_profile', client_id=viewer_client_id) }}" data-ds-nav class="{{ 'is-active' if active == 'today' }}"><span class="ui-nav__icon">{{ icon("home") }}</span>{{ t("Today") }}</a>
+          <a href="{{ url_for('client_profile', client_id=viewer_client_id, tab='stats') }}" data-ds-nav class="{{ 'is-active' if active == 'progress' }}"><span class="ui-nav__icon">{{ icon("trend") }}</span>{{ t("Progress") }}</a>
+          <a href="{{ url_for('client_profile', client_id=viewer_client_id, tab='me') }}" data-ds-nav class="{{ 'is-active' if active == 'me' }}"><span class="ui-nav__icon">{{ icon("user") }}</span>{{ t("Me") }}</a>
+        {% endif %}
+        </div>
+      </nav>
+    {% endif %}
   </div>
   <script>
-    (function () {
-      const key = "trainer_theme";
-      const root = document.documentElement;
-      const toggle = document.getElementById("themeToggle");
-      const menuToggles = document.querySelectorAll("[data-theme-menu]");
-
-      function getPreferredTheme() {
-        const stored = localStorage.getItem(key);
-        if (stored === "light" || stored === "dark") return stored;
-        return "dark";
-      }
-
-      function applyTheme(theme) {
-        root.classList.add("theme-transition");
-        root.setAttribute("data-theme", theme);
-        window.setTimeout(function () {
-          root.classList.remove("theme-transition");
-        }, 280);
-        if (toggle) {
-          toggle.setAttribute("title", theme === "dark" ? "Switch to light mode" : "Switch to dark mode");
-          toggle.setAttribute("aria-label", theme === "dark" ? "Switch to light mode" : "Switch to dark mode");
-        }
-        menuToggles.forEach(function (button) {
-          button.textContent = theme === "dark" ? "Light Mode" : "Dark Mode";
-        });
-      }
-
-      const initial = getPreferredTheme();
-      applyTheme(initial);
-
-      if (toggle) {
-        toggle.addEventListener("click", function () {
-          const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
-          localStorage.setItem(key, next);
-          applyTheme(next);
-        });
-      }
-      menuToggles.forEach(function (button) {
-        button.addEventListener("click", function () {
-          const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
-          localStorage.setItem(key, next);
-          applyTheme(next);
-        });
-      });
-    })();
-
     (function () {
       // Delegated at document level (not bound per-element at page load) so
       // this keeps working for password toggles that arrive later via an
@@ -147,7 +111,7 @@
         const visible = state.pinned || state.hovering;
         input.type = visible ? "text" : "password";
         toggle.setAttribute("aria-pressed", state.pinned ? "true" : "false");
-        toggle.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+        toggle.setAttribute("aria-label", visible ? {{ t("Hide password")|tojson }} : {{ t("Show password")|tojson }});
       }
 
       document.addEventListener("click", function (event) {
@@ -189,183 +153,99 @@
     })();
 
     (function () {
-      const btn = document.getElementById("installAppBtn");
-      const menuInstallButtons = document.querySelectorAll("[data-install-menu]");
-      const toast = document.getElementById("installHelpToast");
+      // Install buttons live on the Settings and Me pages ([data-install-menu]). They arrive
+      // with page swaps, so they are looked up on demand instead of once at load.
       const modal = document.getElementById("installPromptModal");
       const modalMessage = document.getElementById("installPromptMessage");
       const confirmBtn = document.getElementById("installPromptConfirm");
       const laterBtn = document.getElementById("installPromptLater");
-      if (!btn || !toast || !modal || !modalMessage || !confirmBtn || !laterBtn) return;
+      if (!modal || !modalMessage || !confirmBtn || !laterBtn) return;
+      const text = {{ {
+        "install_msg": t("Add {app} to your home screen for faster access.", app=app_name),
+        "install_btn": t("Yes, install"),
+        "ios_msg": t("On iPhone or iPad, tap Share and then Add to Home Screen."),
+        "ios_btn": t("Close"),
+        "other_msg": t("Your browser may show the install option in its menu."),
+        "other_btn": t("Close"),
+      }|tojson }};
 
-      // beforeinstallprompt/appinstalled firing (or not) after a real install is
-      // inconsistent across browsers, so once the user completes the install
-      // flow we remember it so the button doesn't reappear on the next visit.
-      // But this is just a cache, not a source of truth: if the app gets
-      // uninstalled, the browser offering beforeinstallprompt again is real
-      // proof it's no longer installed, and that always wins over the stale
-      // flag (see the beforeinstallprompt handler below) — otherwise
-      // uninstalling would permanently strand the button hidden.
+      // beforeinstallprompt/appinstalled firing after a real install is inconsistent across
+      // browsers, so a completed install is remembered. The browser offering
+      // beforeinstallprompt again means the app was uninstalled, and that always wins.
       const installedKey = "pwa_app_installed_v1";
-      function markInstalled() {
-        localStorage.setItem(installedKey, "1");
-        hideInstallButtons();
-        closeModal();
-      }
-      if (localStorage.getItem(installedKey) === "1") {
-        btn.hidden = true;
-        menuInstallButtons.forEach(function (menuButton) { menuButton.hidden = true; });
-      }
-
+      const promptDismissKey = "pwa_install_prompt_dismissed_until_v1";
       let deferredPrompt = null;
+      let autoPromptShown = false;
       const ua = navigator.userAgent || "";
       const isIos = /iPad|iPhone|iPod/.test(ua);
       const isSafari = isIos && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua);
-      const isStandalone = window.matchMedia && window.matchMedia("(display-mode: standalone)").matches
+      const isStandalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches)
         || window.navigator.standalone === true;
-      const promptDismissKey = "pwa_install_prompt_dismissed_until_v1";
-      let autoPromptShown = false;
 
-      function showToast(message) {
-        toast.textContent = message;
-        toast.hidden = false;
-        toast.classList.add("show");
-        window.clearTimeout(showToast._t);
-        showToast._t = window.setTimeout(function () {
-          toast.classList.remove("show");
-          window.setTimeout(function () { toast.hidden = true; }, 180);
-        }, 2800);
+      function storage(fn) { try { return fn(); } catch (_) { return null; } }
+      function installAvailable() {
+        if (isStandalone || storage(function () { return localStorage.getItem(installedKey); }) === "1") return false;
+        return Boolean(deferredPrompt) || isSafari;
       }
-
-      function showButton() {
-        if (isStandalone) return;
-        btn.hidden = false;
-        menuInstallButtons.forEach(function (menuButton) {
-          menuButton.hidden = false;
-        });
+      function syncButtons() {
+        document.querySelectorAll("[data-install-menu]").forEach(function (b) { b.hidden = !installAvailable(); });
       }
-
-      function hideInstallButtons() {
-        btn.hidden = true;
-        menuInstallButtons.forEach(function (menuButton) {
-          menuButton.hidden = true;
-        });
-      }
-
-      function canShowAutoPrompt() {
-        if (isStandalone) return false;
-        const until = Number(localStorage.getItem(promptDismissKey) || "0");
-        return !until || Date.now() > until;
-      }
-
-      function dismissAutoPrompt(days) {
-        const ms = (days || 7) * 24 * 60 * 60 * 1000;
-        localStorage.setItem(promptDismissKey, String(Date.now() + ms));
-      }
-
       function openModal() {
         if (isStandalone) return;
-        modal.hidden = false;
-        modal.classList.add("show");
+        if (deferredPrompt) { modalMessage.textContent = text.install_msg; confirmBtn.textContent = text.install_btn; }
+        else if (isSafari) { modalMessage.textContent = text.ios_msg; confirmBtn.textContent = text.ios_btn; }
+        else { modalMessage.textContent = text.other_msg; confirmBtn.textContent = text.other_btn; }
+        modal.classList.add("is-open");
       }
-
-      menuInstallButtons.forEach(function (menuButton) {
-        menuButton.addEventListener("click", function () {
-          updateModalMessage();
-          openModal();
-        });
-      });
-
-      function closeModal() {
-        modal.classList.remove("show");
-        window.setTimeout(function () {
-          if (!modal.classList.contains("show")) modal.hidden = true;
-        }, 140);
+      function closeModal() { modal.classList.remove("is-open"); }
+      function dismissAutoPrompt(days) {
+        storage(function () { localStorage.setItem(promptDismissKey, String(Date.now() + (days || 7) * 86400000)); });
       }
-
-      function updateModalMessage() {
-        if (deferredPrompt) {
-          modalMessage.textContent = "Add Damjan's Client App to your home screen for faster access and an app-like experience.";
-          confirmBtn.textContent = "Yes, Install";
-          return;
-        }
-        if (isSafari && !isStandalone) {
-          modalMessage.textContent = "On iPhone/iPad, tap Share and then Add to Home Screen to install Damjan's Client App.";
-          confirmBtn.textContent = "Show Me How";
-          return;
-        }
-        modalMessage.textContent = "Your browser may show the install option in its menu. We can try opening it now.";
-        confirmBtn.textContent = "Open Install Option";
+      function canAutoPrompt() {
+        const until = Number(storage(function () { return localStorage.getItem(promptDismissKey); }) || "0");
+        return !isStandalone && (!until || Date.now() > until);
       }
-
-      function maybeOpenAutoPrompt() {
-        if (autoPromptShown || !canShowAutoPrompt()) return;
-        if (!(deferredPrompt || (isSafari && !isStandalone))) return;
+      function maybeAutoPrompt() {
+        if (autoPromptShown || !canAutoPrompt() || !installAvailable()) return;
         autoPromptShown = true;
-        updateModalMessage();
         openModal();
+      }
+      function markInstalled() {
+        storage(function () { localStorage.setItem(installedKey, "1"); });
+        syncButtons();
+        closeModal();
       }
 
       window.addEventListener("beforeinstallprompt", function (e) {
         e.preventDefault();
         deferredPrompt = e;
-        localStorage.removeItem(installedKey);
-        showButton();
-        maybeOpenAutoPrompt();
+        storage(function () { localStorage.removeItem(installedKey); });
+        syncButtons();
+        maybeAutoPrompt();
       });
+      window.addEventListener("appinstalled", markInstalled);
+      window.addEventListener("ds:content-updated", syncButtons);
+      syncButtons();
+      if (isSafari && !isStandalone) window.setTimeout(maybeAutoPrompt, 350);
 
-      if (isSafari && !isStandalone) {
-        showButton();
-        window.setTimeout(maybeOpenAutoPrompt, 350);
-      }
-
-      async function handleInstallConfirm() {
+      document.addEventListener("click", function (e) {
+        if (e.target.closest("[data-install-menu]")) openModal();
+      });
+      confirmBtn.addEventListener("click", async function () {
         if (deferredPrompt) {
           deferredPrompt.prompt();
           try {
             const choice = await deferredPrompt.userChoice;
-            if (choice && choice.outcome === "accepted") {
-              markInstalled();
-              return;
-            }
+            if (choice && choice.outcome === "accepted") { markInstalled(); return; }
           } catch (_) {}
           deferredPrompt = null;
-          dismissAutoPrompt(7);
-          closeModal();
-          return;
         }
-        if (isSafari && !isStandalone) {
-          showToast("Safari: tap Share, then Add to Home Screen.");
-          dismissAutoPrompt(7);
-          closeModal();
-          return;
-        }
-        showToast("Install option may appear in your browser menu.");
         dismissAutoPrompt(7);
         closeModal();
-      }
-
-      btn.addEventListener("click", function () {
-        updateModalMessage();
-        openModal();
+        syncButtons();
       });
-
-      window.addEventListener("appinstalled", markInstalled);
-
-      confirmBtn.addEventListener("click", function () {
-        handleInstallConfirm();
-      });
-
-      laterBtn.addEventListener("click", function () {
-        dismissAutoPrompt(7);
-        closeModal();
-      });
-
-      modal.addEventListener("click", function (e) {
-        if (e.target !== modal) return;
-        dismissAutoPrompt(3);
-        closeModal();
-      });
+      laterBtn.addEventListener("click", function () { dismissAutoPrompt(7); closeModal(); });
+      modal.addEventListener("click", function (e) { if (e.target === modal) { dismissAutoPrompt(3); closeModal(); } });
     })();
   </script>
   <script src="{{ url_for('static', filename='js/ds-components.js') }}?v={{ asset_v('js/ds-components.js') }}" defer></script>

@@ -1,280 +1,73 @@
 {% extends "base.html" %}
-{% from "components.html" import ds_badge, ds_button, ds_input, ds_modal, ds_icon, ds_ring, ds_alert %}
-{% set title = client.name %}
-{% set is_nutrition_tab = tab == "nutrition" %}
-{% set is_focus_tab = is_nutrition_tab %}
-{% set page_class = "client-shell nutrition-shell ds-client-page" if is_nutrition_tab else "client-shell ds-client-page" %}
+{% from "ui.html" import icon, button, top, flash, csrf %}
+{% set first_name = client.name.split()[0] if client.name else "" %}
+{% set view_titles = {
+  "info": t("Sessions and goals"),
+  "stats": t("Progress"),
+  "nutrition": t("Nutrition"),
+  "strength": t("Strength"),
+  "payments": t("Payments"),
+  "me": t("Me"),
+} %}
+{% set title = client.name if is_admin else (view_titles.get(tab) or t("Today")) %}
+{% set overview_url = url_for('client_profile', client_id=client.id) %}
 
 {% block content %}
-
-{% if not is_focus_tab %}
-  <div class="ds-client-shell">
-    <div class="ds-topbar">
-      <div>
-        <span class="ds-badge">{% if is_admin %}Client Profile{% else %}My Fitness Hub{% endif %}</span>
-        <h1 class="ds-topbar-title">{{ client.name }}</h1>
+{% if is_admin %}
+  {# Coach: the client's name is the one title on every one of their pages; the row below switches section. #}
+  {% call top(client.name, back_href=url_for('index'), eyebrow=client.plan or None) %}
+    <details class="ui-menu">
+      <summary class="ui-iconbtn" aria-label="{{ t('More') }}">{{ icon("more") }}</summary>
+      <div class="ui-menu__panel">
+        <button type="button" class="ui-menu__item" data-ds-modal-open="editClientSheet">{{ icon("edit") }}{{ t("Edit details") }}</button>
+        <a class="ui-menu__item" href="{{ url_for('client_profile', client_id=client.id, tab='info') }}#login" data-ds-nav>{{ icon("lock") }}{{ t("Login and access") }}</a>
+        {% if client.phone %}<a class="ui-menu__item" href="tel:{{ client.phone }}">{{ icon("phone") }}{{ t("Call {phone}", phone=client.phone) }}</a>{% endif %}
+        <div class="ui-menu__sep"></div>
+        <form action="{{ url_for('update_client_status', client_id=client.id) }}" method="POST">
+          {{ csrf() }}<input type="hidden" name="action" value="{{ 'hide' if client.is_active else 'show' }}">
+          <button type="submit" class="ui-menu__item">{{ icon("eye-off" if client.is_active else "eye") }}{{ t("Mark inactive") if client.is_active else t("Mark active") }}</button>
+        </form>
+        <form action="{{ url_for('delete_client', client_id=client.id) }}" method="POST" data-ds-confirm="{{ t('Delete {name} and all their data? This cannot be undone.', name=client.name) }}">
+          {{ csrf() }}
+          <button type="submit" class="ui-menu__item ui-menu__item--danger">{{ icon("trash") }}{{ t("Delete client") }}</button>
+        </form>
       </div>
-      <div class="ds-topbar-actions">
-        {% if is_admin %}
-          {{ ds_button("Dashboard", href=url_for('index'), variant="secondary", size="sm", icon="home", attrs='data-ds-nav') }}
-        {% elif budget_access %}
-          {{ ds_button("Budget", href=url_for('budget_tracker'), variant="secondary", size="sm", attrs='data-ds-nav') }}
-        {% endif %}
-        <details class="ds-account-menu">
-          <summary aria-label="Account settings" title="Account settings">
-            <img src="{{ url_for('static', filename='images/settings.png') }}?v=2" alt="" aria-hidden="true">
-          </summary>
-          <div class="ds-account-menu-panel">
-            {% if not is_admin %}
-              <button class="ds-account-menu-action" type="button" data-open-account-form>Account Information</button>
-            {% endif %}
-            <button class="ds-account-menu-action" type="button" data-theme-menu>Dark/Light Mode</button>
-            <button class="ds-account-menu-action" type="button" data-install-menu hidden>Install App</button>
-            <a href="{{ url_for('logout') }}" class="ds-account-menu-action ds-account-menu-action--danger">Log out</a>
-          </div>
-        </details>
-      </div>
-    </div>
-
-  {% if not is_admin %}
-    {% call ds_modal("accountSettingsModal", "Account Information") %}
-      {% if must_change_password %}
-        {{ ds_alert("For your security, set a new password before continuing. Enter the temporary password you were given as your current password.", variant="danger") }}
-      {% endif %}
-      {% if err %}{{ ds_alert(err, variant="danger") }}{% endif %}
-      {% if msg %}{{ ds_alert(msg, variant="success") }}{% endif %}
-      <form action="{{ url_for('change_client_password', client_id=client.id) }}" method="POST">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {{ ds_input("username", label="Username", value=(client_user.username if client_user else ''), required=True, attrs='autocomplete="username"') }}
-
-        <div class="ds-field">
-          <label class="ds-field__label" for="clientSettingsCurrentPassword">Current password</label>
-          <div class="password-wrap">
-            <input id="clientSettingsCurrentPassword" class="ds-input" type="password" name="current_password" autocomplete="current-password" required>
-            <button class="password-toggle" type="button" data-password-target="clientSettingsCurrentPassword" aria-label="Show password" aria-pressed="false">&#128065;</button>
-          </div>
-          {% if must_change_password %}<span class="ds-field__hint">This is the temporary password you were given to log in.</span>{% endif %}
-        </div>
-
-        <div class="ds-field">
-          <label class="ds-field__label" for="clientSettingsNewPassword">New password</label>
-          <div class="password-wrap">
-            <input id="clientSettingsNewPassword" class="ds-input" type="password" name="new_password" autocomplete="new-password" minlength="6"{{ ' required' if must_change_password else '' }}>
-            <button class="password-toggle" type="button" data-password-target="clientSettingsNewPassword" aria-label="Show password" aria-pressed="false">&#128065;</button>
-          </div>
-        </div>
-
-        <div class="ds-field">
-          <label class="ds-field__label" for="clientSettingsConfirmPassword">Confirm new password</label>
-          <div class="password-wrap">
-            <input id="clientSettingsConfirmPassword" class="ds-input" type="password" name="confirm_password" autocomplete="new-password" minlength="6"{{ ' required' if must_change_password else '' }}>
-            <button class="password-toggle" type="button" data-password-target="clientSettingsConfirmPassword" aria-label="Show password" aria-pressed="false">&#128065;</button>
-          </div>
-        </div>
-
-        <div class="ds-modal__actions">
-          {{ ds_button("Cancel", variant="secondary", attrs='data-close-account-form') }}
-          {{ ds_button("Save", type="submit") }}
-        </div>
-      </form>
-    {% endcall %}
-  {% endif %}
-
-  <div class="ds-hero">
-    <div class="ds-hero-main">
-      <div class="ds-hero-avatar">{{ client.name[:1]|upper }}</div>
-      <div style="flex:1; min-width:0;">
-        <div class="profile-name-row">
-          <h2 class="ds-hero-name">{{ client.name }}</h2>
-        </div>
-        <div class="ds-hero-meta">
-          {% if client.plan %}<span>{{ client.plan }}</span>{% endif %}
-          {% if client.phone %}<span>{{ client.phone }}</span>{% endif %}
-        </div>
-      </div>
-      {% if allowed %}
-        {{ ds_ring(((used_this_week / allowed * 100) if allowed else 0), used_this_week ~ "/" ~ allowed, "Sessions") }}
-      {% endif %}
-    </div>
-    <div class="ds-hero-metrics">
-      <div class="ds-hero-metric">
-        <span>30 Day Adherence</span>
-        <b>{{ adherence_30d }}%</b>
-      </div>
-      <div class="ds-hero-metric">
-        <span>Weight</span>
-        <b>{% if weight_latest %}{{ weight_latest.weight }} kg{% else %}-{% endif %}</b>
-      </div>
-      <div class="ds-hero-metric">
-        <span>Payment Status</span>
-        {% if current_status %}
-          {{ ds_badge(payment_status_label, variant=("danger" if payment_status_tone == "overdue" else ("warn" if payment_status_tone == "due-soon" else "success"))) }}
-        {% else %}
-          <b>-</b>
-        {% endif %}
-      </div>
-      <div class="ds-hero-metric">
-        <span>Paid Until</span>
-        <b>{% if current_status %}{{ current_status.paid_until.strftime("%d/%m") }}{% else %}-{% endif %}</b>
-      </div>
-    </div>
-  </div>
-{% endif %}
-
-{% if not is_focus_tab %}
-  {# Nutrition renders its own message banner internally (.nutrition-message-inline),
-     since it's a focus-tab view outside the normal shell — using this shared one
-     there too would show the same msg/err twice. #}
-  {% if err %}
-    {{ ds_alert(err, variant="danger") }}
-  {% endif %}
-
-  {% if msg %}
-    {{ ds_alert(msg, variant="success") }}
-  {% endif %}
-
-  {% if must_change_password and not is_admin %}
-    {{ ds_alert("Action required: set a new password in the Info tab before using other tabs.", variant="danger") }}
-  {% endif %}
-{% endif %}
-
-{% if not is_focus_tab %}
-  <nav class="ds-tabs">
-    <a class="ds-tab {% if tab=='info' %}active{% endif %}" data-ds-nav href="{{ url_for('client_profile', client_id=client.id, tab='info') }}">Info</a>
-    <a class="ds-tab {% if tab=='stats' %}active{% endif %}" data-ds-nav href="{{ url_for('client_profile', client_id=client.id, tab='stats') }}">Progress</a>
-    {% if is_admin %}
-      <a class="ds-tab {% if tab=='strength' %}active{% endif %}" data-ds-nav href="{{ url_for('client_profile', client_id=client.id, tab='strength') }}">Strength</a>
-    {% endif %}
-    <a class="ds-tab {% if tab=='nutrition' %}active{% endif %}" data-ds-nav href="{{ url_for('client_profile', client_id=client.id, tab='nutrition') }}">Nutrition</a>
-    {% if is_admin %}
-      <a class="ds-tab {% if tab=='payments' %}active{% endif %}" data-ds-nav href="{{ url_for('client_profile', client_id=client.id, tab='payments') }}">Payments</a>
-    {% endif %}
+    </details>
+  {% endcall %}
+  <nav class="ui-subnav" aria-label="{{ t('Sections') }}">
+    {% for key, label in (("overview", t("Overview")), ("info", t("Sessions")), ("stats", t("Progress")), ("nutrition", t("Nutrition")), ("strength", t("Strength")), ("payments", t("Payments"))) %}
+      <a href="{{ overview_url if key == 'overview' else url_for('client_profile', client_id=client.id, tab=key) }}" data-ds-nav
+         class="{{ 'is-active' if tab == key }}"{% if tab == key %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
   </nav>
+{% elif tab == "overview" %}
+  {{ top(t("Hi {name}", name=first_name), eyebrow=weekday_name(today) ~ ", " ~ today.day ~ " " ~ month_name(today.month)) }}
+{% elif tab in ("stats", "me") %}
+  {{ top(view_titles[tab]) }}
+{% else %}
+  {{ top(view_titles.get(tab, ""), back_href=overview_url) }}
 {% endif %}
 
-{% if tab == "info" %}
+{% if tab != "nutrition" %}
+  {# Nutrition shows its own inline banner. #}
+  {{ flash(msg, err) }}
+{% endif %}
+
+{% if tab == "overview" %}
+  {% include "tabs/overview.html" %}
+{% elif tab == "info" %}
   {% include "tabs/info.html" %}
 {% elif tab == "stats" %}
   {% include "tabs/stats.html" %}
-{% elif tab == "strength" and is_admin %}
-  {% include "tabs/strength.html" %}
 {% elif tab == "nutrition" %}
   {% include "tabs/nutrition.html" %}
+{% elif tab == "strength" and is_admin %}
+  {% include "tabs/strength.html" %}
 {% elif tab == "payments" and is_admin %}
   {% include "tabs/payments.html" %}
+{% elif tab == "me" and not is_admin %}
+  {% include "tabs/me.html" %}
 {% endif %}
 
-{% if not is_focus_tab %}
-  </div>
-<script>
-  (function () {
-    const settings = document.querySelector(".ds-account-menu");
-    if (!settings) return;
-    const modal = document.getElementById("accountSettingsModal");
-    const firstInput = modal?.querySelector("input");
-    function openAccountModal() {
-      if (!modal) return;
-      settings.open = false;
-      modal.classList.add("is-open");
-      window.setTimeout(function () { firstInput?.focus(); }, 80);
-    }
-    function closeAccountModal() {
-      if (!modal) return;
-      modal.classList.remove("is-open");
-    }
-    settings.querySelector("[data-open-account-form]")?.addEventListener("click", function () {
-      openAccountModal();
-    });
-    document.querySelectorAll("[data-close-account-form]").forEach(function (button) {
-      button.addEventListener("click", closeAccountModal);
-    });
-    if (modal && {{ 'true' if (not is_admin and must_change_password) else 'false' }}) openAccountModal();
-  })();
-
-  (function () {
-    if (localStorage.getItem("trainer_client_onboarding_seen") === "1") return;
-    // Don't stack this on top of the forced password-change modal -- it
-    // opens 350ms later and, being a same-z-index sibling, ends up
-    // intercepting clicks on the account-settings modal underneath it,
-    // making "Save" unclickable until this one is dismissed.
-    if ({{ 'true' if (not is_admin and must_change_password) else 'false' }}) return;
-    const showOnTabs = ["info", "stats"];
-    const current = "{{ tab }}";
-    if (showOnTabs.indexOf(current) === -1) return;
-    const modal = document.getElementById("onboardingModal");
-    if (!modal) return;
-    window.setTimeout(function () {
-      modal.classList.add("is-open");
-    }, 350);
-
-    const closeButtons = modal.querySelectorAll("[data-close-onboarding]");
-    closeButtons.forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        modal.classList.remove("is-open");
-        localStorage.setItem("trainer_client_onboarding_seen", "1");
-      });
-    });
-  })();
-</script>
-
-{% call ds_modal("onboardingModal", "Quick Tips") %}
-  <p class="ds-field__hint">
-    Use Quick Add buttons for faster updates. Keep weight entries consistent for better graph tracking.
-  </p>
-  <div class="ds-modal__actions">
-    {{ ds_button("Got it", attrs='data-close-onboarding') }}
-    {{ ds_button("Close", variant="secondary", attrs='data-close-onboarding') }}
-  </div>
-{% endcall %}
-{% endif %}
-
-{% if not is_focus_tab and not is_admin and pending_today_appointments %}
-{% call ds_modal("appointmentModal", "Appointment Request Today") %}
-  <p class="ds-field__hint" style="margin-bottom:var(--ds-space-4);">
-    You have appointment request(s) for today. Please confirm or deny.
-  </p>
-
-  {% for a in pending_today_appointments %}
-    <div class="ds-card" style="margin-bottom:var(--ds-space-3); padding:var(--ds-space-3);">
-      <div><b>{{ a.scheduled_for.strftime("%d/%m/%Y %H:%M") }}</b></div>
-      <div class="ds-field__hint" style="margin-top:4px;">{{ a.note or "-" }}</div>
-      <div class="ds-modal__actions" style="margin-top:var(--ds-space-3);">
-        <form action="{{ url_for('respond_appointment', client_id=client.id, appointment_id=a.id) }}" method="POST" style="margin:0; flex:1;">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <input type="hidden" name="status" value="confirmed">
-          {{ ds_button("Confirm", type="submit", block=True) }}
-        </form>
-        {{ ds_button("Cancel", variant="danger", block=True, attrs=('data-show-cancel-reason data-target-id="cancel-reason-' ~ a.id ~ '"')) }}
-      </div>
-      <form
-        id="cancel-reason-{{ a.id }}"
-        action="{{ url_for('respond_appointment', client_id=client.id, appointment_id=a.id) }}"
-        method="POST"
-        style="margin-top:var(--ds-space-3); display:none;"
-      >
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="status" value="cancelled">
-        <div class="ds-field">
-          <label class="ds-field__label" for="cancel_reason_{{ a.id }}">Why are you cancelling?</label>
-          <textarea id="cancel_reason_{{ a.id }}" class="ds-input" name="cancel_reason" rows="3" required maxlength="500" placeholder="Write your reason..." style="min-height:80px; padding:var(--ds-space-3) var(--ds-space-4);"></textarea>
-        </div>
-        {{ ds_button("Confirm cancellation", type="submit", variant="danger", block=True) }}
-      </form>
-      <script>
-        (function () {
-          const btn = document.querySelector('[data-target-id="cancel-reason-{{ a.id }}"]');
-          const form = document.getElementById("cancel-reason-{{ a.id }}");
-          if (!btn || !form) return;
-          btn.addEventListener("click", function () {
-            form.style.display = "block";
-            btn.style.display = "none";
-          });
-        })();
-      </script>
-    </div>
-  {% endfor %}
-{% endcall %}
-<script>document.getElementById("appointmentModal")?.classList.add("is-open");</script>
-{% endif %}
-
+{% include "client_sheets.html" %}
 {% endblock %}

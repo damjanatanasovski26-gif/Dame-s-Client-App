@@ -1,410 +1,257 @@
-{% from "components.html" import ds_card, ds_button, ds_input, ds_badge, ds_modal, ds_icon %}
+{% from "ui.html" import icon, button, pill, field, password_field, csrf %}
+{% from "client_parts.html" import appointment_row %}
 
-<div data-ds-segment-scope>
-  <div class="ds-segmented" data-ds-segmented>
-    <button type="button" class="active" data-ds-segment="profile">Profile</button>
-    <button type="button" data-ds-segment="sessions">Sessions</button>
-    <button type="button" data-ds-segment="goals">Goals</button>
+{# ---------- This week ---------- #}
+<section class="ui-card" aria-labelledby="weekTitle">
+  <div class="ui-card__head">
+    <span class="ui-label" id="weekTitle">{{ t("This week") }}</span>
+    {% if bonus %}{{ pill(t("+{n} carried over", n=bonus)) }}{% endif %}
   </div>
-
-  <div data-ds-segment-panel="profile">
-    {% call ds_card(title="Client Info") %}
-      {% if is_admin %}
-        <form action="{{ url_for('update_client_admin', client_id=client.id) }}" method="POST">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          {{ ds_input("name", label="Name", value=client.name, required=True) }}
-          {{ ds_input("phone", label="Phone", value=(client.phone or ''), attrs='inputmode="tel" pattern="\+?\d*" title="Use only digits and optional leading +"') }}
-          {{ ds_input("plan", label="Plan", value=(client.plan or '')) }}
-          {{ ds_input("sessions_per_week_readonly", label="Current sessions per week (from payments)", value=(sessions_per_week or 0), attrs="disabled") }}
-          {{ ds_input("weekly", label="Fallback sessions per week (used if no payments exist)", type="number", value=(client.weekly_sessions or 0), attrs='min="0"') }}
-          {{ ds_button("Save Info", type="submit") }}
-        </form>
-
-        <hr class="ds-hr">
-
-        {% if not client_user %}
-          <h3 class="ds-card__title">Create Client Login</h3>
-          <form action="{{ url_for('create_client_login', client_id=client.id) }}" method="POST">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            {{ ds_input("username", label="Username", required=True) }}
-            <div class="ds-field">
-              <label class="ds-field__label" for="createClientPassword">Temporary Password</label>
-              <div class="password-wrap">
-                <input id="createClientPassword" class="ds-input" name="password" type="password" required>
-                <button class="password-toggle" type="button" data-password-target="createClientPassword" aria-label="Show password" aria-pressed="false">&#128065;</button>
-              </div>
-            </div>
-            {{ ds_button("Create Login", type="submit") }}
-          </form>
-          <p class="ds-field__hint" style="margin-top:var(--ds-space-3);">
-            Give these credentials to the client. They can log in at <b>/login</b>.
-          </p>
-        {% else %}
-          <h3 class="ds-card__title">Client Login</h3>
-          <div class="ds-field__hint">
-            Username: <b>{{ client_user.username }}</b> &middot;
-            Status: {{ ds_badge(("Deactivated" if client_user.role == "disabled" else "Active"), variant=("danger" if client_user.role == "disabled" else "success")) }}
-          </div>
-          <div class="ds-field__hint" style="margin-top:var(--ds-space-2);">
-            {{ ds_badge(("Online now" if client_online_now else "Offline"), variant=("success" if client_online_now else "neutral")) }}
-            &middot; Last seen: <b>{{ client_last_seen_display }}</b>
-            &middot; Last login: <b>{{ client_last_login_display }}</b>
-          </div>
-
-          <form style="margin-top:var(--ds-space-4);" action="{{ url_for('admin_reset_client_password', client_id=client.id) }}" method="POST">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <div class="ds-field">
-              <label class="ds-field__label" for="resetClientPassword">New temporary password</label>
-              <div class="password-wrap">
-                <input id="resetClientPassword" class="ds-input" name="new_password" type="password" required>
-                <button class="password-toggle" type="button" data-password-target="resetClientPassword" aria-label="Show password" aria-pressed="false">&#128065;</button>
-              </div>
-            </div>
-            {{ ds_button("Reset Password", type="submit") }}
-          </form>
-
-           <div class="ds-form-actions" style="margin-top:var(--ds-space-3);">
-            {% if client_user.role == "disabled" %}
-              <form action="{{ url_for('reactivate_client_login', client_id=client.id) }}" method="POST" style="margin:0;">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                {{ ds_button("Reactivate Login", type="submit") }}
-              </form>
-            {% else %}
-              <form action="{{ url_for('deactivate_client_login', client_id=client.id) }}" method="POST" style="margin:0;"
-                    data-ds-confirm="Deactivate this client login?">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                {{ ds_button("Deactivate Login", type="submit", variant="danger") }}
-              </form>
-            {% endif %}
-           </div>
-
-           <form style="margin-top:var(--ds-space-4);" action="{{ url_for('update_client_budget_access', client_id=client.id) }}" method="POST">
-             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-             <input type="hidden" name="enabled" value="{{ '0' if client_user.budget_access else '1' }}">
-             <p class="ds-field__hint" style="margin-bottom:var(--ds-space-2);">
-               Personal budget: {{ ds_badge(("Enabled" if client_user.budget_access else "Not enabled"), variant=("success" if client_user.budget_access else "neutral")) }}
-             </p>
-             {{ ds_button(("Disable Budget Access" if client_user.budget_access else "Enable Budget Access"), type="submit", variant=("secondary" if client_user.budget_access else "primary")) }}
-           </form>
-         {% endif %}
-
-      {% else %}
-        {{ ds_input("name_readonly", label="Name", value=client.name, attrs="disabled") }}
-
-        {% if client.phone %}
-          <p class="ds-field__hint">You can edit your phone number. Contact your coach for other changes.</p>
-          <form action="{{ url_for('update_client_phone', client_id=client.id) }}" method="POST">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            {{ ds_input("phone", label="Phone", value=client.phone, required=True, attrs='inputmode="tel" pattern="\+?\d+" title="Use only digits and optional leading +"') }}
-            {{ ds_button("Save Phone", type="submit") }}
-          </form>
-        {% endif %}
-
-        {% if client.plan %}
-          {{ ds_input("plan_readonly", label="Plan", value=client.plan, attrs="disabled") }}
-        {% endif %}
-        {% if sessions_per_week and sessions_per_week > 0 %}
-          {{ ds_input("sessions_readonly", label="Sessions per week", value=sessions_per_week, attrs="disabled") }}
-        {% endif %}
-      {% endif %}
-    {% endcall %}
+  <div class="ui-row" style="padding:0">
+    <div class="ui-row__main">
+      <span class="num" style="font-size:34px;line-height:1">{{ used_this_week }}<span class="ui-muted" style="font-size:20px"> / {{ allowed }}</span></span>
+      <span class="ui-row__sub">{{ t("{n} left", n=remaining) }} · {{ t("resets Monday") }}</span>
+    </div>
+    {{ button(t("Log session"), icon_name="plus", attrs='data-ds-modal-open="logSessionSheet"', disabled=(allowed and remaining <= 0)) }}
   </div>
+  {% if is_admin and remaining > 0 %}
+    <form action="{{ url_for('transfer_sessions', client_id=client.id) }}" method="POST"
+          data-ds-confirm="{{ t('Move {n} unused sessions to next week?', n=remaining) }}">
+      {{ csrf() }}
+      {{ button(t("Move {n} unused to next week", n=remaining), type="submit", variant="secondary", size="sm", icon_name="transfer") }}
+    </form>
+  {% endif %}
+</section>
 
-  <div data-ds-segment-panel="sessions" hidden>
-    {% call ds_card() %}
-      <div class="ds-section-head">
-        <div class="ds-quota-row">
-          <b class="ds-quota-count">{{ used_this_week }}/{{ allowed }}</b>
-          <span>sessions this week &middot; {{ remaining }} remaining</span>
-          {% if bonus and bonus > 0 %}{{ ds_badge("Rollover +" ~ bonus, variant="accent") }}{% endif %}
-        </div>
-        {{ ds_button("Log Session", icon="plus", size="sm", attrs='data-ds-modal-open="logSessionModal"') }}
-      </div>
-      {% if is_admin %}
-        <form action="{{ url_for('transfer_sessions', client_id=client.id) }}" method="POST" style="margin:0;">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          {{ ds_button("Transfer " ~ remaining ~ " unused to next week", type="submit", variant="secondary", size="sm", disabled=(remaining <= 0)) }}
-        </form>
-      {% endif %}
-    {% endcall %}
-
-    {% call ds_card(title=session_calendar.month_name ~ " " ~ session_calendar.year, eyebrow="Session Calendar") %}
-      <div class="session-calendar">
-        {% for label in session_calendar.weekday_labels %}
-          <div class="session-calendar-head">{{ label }}</div>
-        {% endfor %}
-        {% for cell in session_calendar.cells %}
-          <div
-            class="session-calendar-cell {% if cell.is_today %}today{% endif %} {% if cell.count > 0 %}has-session{% endif %} {% if cell.day %}clickable{% endif %}"
-            {% if cell.day %}
-              data-calendar-day="{{ '%04d-%02d-%02d'|format(session_calendar.year, session_calendar.month, cell.day) }}"
-            {% endif %}
-          >
-            {% if cell.day %}
-              <div class="session-calendar-day">{{ cell.day }}</div>
-              {% if cell.count > 0 %}
-                <div class="session-calendar-count">{{ cell.count }} session{% if cell.count != 1 %}s{% endif %}</div>
-              {% else %}
-                <div class="session-calendar-empty">-</div>
-              {% endif %}
-            {% endif %}
-          </div>
-        {% endfor %}
-      </div>
-    {% endcall %}
-
-    {% call ds_card() %}
-      <div class="ds-section-head">
-        <h3 class="ds-card__title">Appointments</h3>
-        {{ ds_button("Schedule", icon="plus", size="sm", variant="secondary", attrs='id="openAppointmentModalBtn" data-ds-modal-open="scheduleAppointmentModal"') }}
-      </div>
-
-      {% if appointments %}
-        <div class="ds-table-wrap">
-          <table class="ds-table">
-            <tr>
-              <th>Date</th>
-              <th>Status</th>
-              <th>Note</th>
-              <th>Created By</th>
-              <th></th>
-            </tr>
-            {% for a in appointments %}
-              <tr>
-                <td>{{ a.scheduled_for.strftime("%d/%m/%Y %H:%M") }}</td>
-                <td>{{ ds_badge(a.status, variant=("success" if a.status == "confirmed" else ("danger" if a.status == "cancelled" else "warn"))) }}</td>
-                <td>{{ a.note or "-" }}</td>
-                <td>{{ a.created_by_role }}</td>
-                <td style="text-align:right;">
-                  {% if is_admin %}
-                    <form action="{{ url_for('update_appointment_status', client_id=client.id, appointment_id=a.id) }}" method="POST" style="display:flex; gap:6px; align-items:center; margin:0 0 6px 0;">
-                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                      <select class="ds-input" name="status" style="max-width:130px; min-height:36px;">
-                        <option value="requested" {% if a.status=='requested' %}selected{% endif %}>requested</option>
-                        <option value="confirmed" {% if a.status=='confirmed' %}selected{% endif %}>confirmed</option>
-                        <option value="completed" {% if a.status=='completed' %}selected{% endif %}>completed</option>
-                        <option value="cancelled" {% if a.status=='cancelled' %}selected{% endif %}>cancelled</option>
-                      </select>
-                      {{ ds_button("Save", type="submit", variant="secondary", size="sm") }}
-                    </form>
-                    <form action="{{ url_for('delete_appointment', client_id=client.id, appointment_id=a.id) }}" method="POST" data-ds-confirm="Delete this appointment?" style="margin:0;">
-                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                      {{ ds_button("", type="submit", variant="danger", size="sm", icon="trash", attrs='aria-label="Delete appointment"') }}
-                    </form>
-                  {% else %}
-                    -
-                  {% endif %}
-                </td>
-              </tr>
-            {% endfor %}
-          </table>
-        </div>
+{# ---------- Calendar ---------- #}
+<section class="ui-card" aria-labelledby="calTitle">
+  <div class="ui-card__head">
+    <span class="ui-card__title" id="calTitle">{{ month_name(session_calendar.month) }} {{ session_calendar.year }}</span>
+    <span class="ui-muted ui-small">{{ t("Tap a day to log it") }}</span>
+  </div>
+  <div class="ui-cal">
+    {% for wd in ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday") %}
+      <span class="ui-cal__head">{{ t(wd)[:2] if lang == 'mk' else t(wd)[:3] }}</span>
+    {% endfor %}
+    {% for cell in session_calendar.cells %}
+      {% if cell.day %}
+        {% set iso = '%04d-%02d-%02d'|format(session_calendar.year, session_calendar.month, cell.day) %}
+        {% set future = iso > today.isoformat() %}
+        <button type="button" class="ui-cal__day{{ ' has-session' if cell.count }}{{ ' is-today' if cell.is_today }}{{ ' is-future' if future }}"
+                {% if not future %}data-log-day="{{ iso }}"{% else %}disabled{% endif %}
+                aria-label="{{ cell.day }} {{ month_name(session_calendar.month) }}{% if cell.count %}, {{ cell.count }} {{ t('sessions') }}{% endif %}">{{ cell.day }}</button>
       {% else %}
-        <div class="ds-empty-icon">
-          {{ ds_icon("bell", 32) }}
-          <span>No appointments yet.</span>
-        </div>
+        <span class="ui-cal__day is-empty"></span>
       {% endif %}
-    {% endcall %}
+    {% endfor %}
+  </div>
+</section>
 
-    {% call ds_card(title="Recent Sessions") %}
-      {% if sessions %}
-        <div class="ds-table-wrap">
-          <table class="ds-table">
-            <tr><th>Date</th><th>Note</th><th></th></tr>
-            {% for s in sessions %}
-            <tr>
-              <td>{{ s.date.strftime("%d/%m/%Y %H:%M") }}</td>
-              <td>{{ s.note or "-" }}</td>
-              <td style="text-align:right;">
-                {% if is_admin %}
-                  <form action="{{ url_for('delete_session', client_id=client.id, session_id=s.id) }}"
-                        method="POST"
-                        data-ds-confirm="Delete this session?"
-                        style="margin:0;">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    {{ ds_button("", type="submit", variant="danger", size="sm", icon="trash", attrs='aria-label="Delete session"') }}
+{# ---------- Appointments ---------- #}
+<section class="ui-card" aria-labelledby="apptTitle">
+  <div class="ui-card__head">
+    <span class="ui-card__title" id="apptTitle">{{ t("Appointments") }}</span>
+    {{ button(t("Add") if is_admin else t("Request"), variant="quiet", size="sm", icon_name="plus", attrs='data-ds-modal-open="addAppointmentSheet"') }}
+  </div>
+  {% if appointments %}
+    <div class="ui-rows">
+      {% for a in appointments|sort(attribute="scheduled_for", reverse=True) %}
+        {% if loop.index <= 8 %}{{ appointment_row(a, client, is_admin) }}{% endif %}
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="ui-empty">{{ icon("calendar") }}<span>{{ t("No appointments yet.") }}</span></div>
+  {% endif %}
+</section>
+
+{# ---------- Goals ---------- #}
+<section class="ui-card" aria-labelledby="goalsTitle">
+  <div class="ui-card__head">
+    <span class="ui-card__title" id="goalsTitle">{{ t("Goals") }}</span>
+    {{ button(t("Add"), variant="quiet", size="sm", icon_name="plus", attrs='data-ds-modal-open="addGoalSheet"') }}
+  </div>
+  {% if goals %}
+    <div class="ui-rows">
+      {% for g in goals %}
+        <div class="ui-row{{ ' is-done' if g.status == 'completed' }}">
+          {% if is_admin %}
+            <form action="{{ url_for('update_client_goal', client_id=client.id, goal_id=g.id) }}" method="POST">
+              {{ csrf() }}<input type="hidden" name="status" value="{{ 'active' if g.status == 'completed' else 'completed' }}">
+              <button type="submit" class="ui-goal-check{{ ' is-done' if g.status == 'completed' }}" aria-label="{{ t('Mark as not done') if g.status == 'completed' else t('Mark as done') }}">{{ icon("check") }}</button>
+            </form>
+          {% else %}
+            <span class="ui-goal-check{{ ' is-done' if g.status == 'completed' }}" aria-hidden="true">{{ icon("check") }}</span>
+          {% endif %}
+          <div class="ui-row__main">
+            <span class="ui-row__title">{{ g.title }}</span>
+            {% if g.status == "paused" %}<span>{{ pill(t("Paused"), "warn") }}</span>
+            {% elif g.target_value is not none and g.current_value is not none %}<span class="ui-row__sub">{{ g.current_value }} / {{ g.target_value }} {{ g.unit or "" }}</span>{% endif %}
+          </div>
+          {% if is_admin %}
+            <details class="ui-menu">
+              <summary class="ui-iconbtn" aria-label="{{ t('More') }}">{{ icon("more") }}</summary>
+              <div class="ui-menu__panel">
+                {% if g.status != "completed" %}
+                  <form action="{{ url_for('update_client_goal', client_id=client.id, goal_id=g.id) }}" method="POST">
+                    {{ csrf() }}<input type="hidden" name="status" value="{{ 'active' if g.status == 'paused' else 'paused' }}">
+                    <button type="submit" class="ui-menu__item">{{ icon("play" if g.status == "paused" else "pause") }}{{ t("Resume") if g.status == "paused" else t("Pause") }}</button>
                   </form>
-                {% else %}
-                  -
                 {% endif %}
-              </td>
-            </tr>
-            {% endfor %}
-          </table>
-        </div>
-      {% else %}
-        <div class="ds-empty-icon">
-          {{ ds_icon("clock", 32) }}
-          <span>No sessions logged yet.</span>
-        </div>
-      {% endif %}
-    {% endcall %}
-  </div>
-
-  <div data-ds-segment-panel="goals" hidden>
-    {% call ds_card() %}
-      <div class="ds-section-head">
-        <h3 class="ds-card__title">Goals</h3>
-        {{ ds_button("Add Goal", icon="plus", size="sm", attrs='data-ds-modal-open="addGoalModal"') }}
-      </div>
-
-      {% if goals %}
-        <div class="ds-item-list">
-          {% for g in goals %}
-            <div class="ds-goal-card {{ 'is-completed' if g.status == 'completed' else '' }} {{ 'is-paused' if g.status == 'paused' else '' }}">
-              {% if is_admin %}
-                <form action="{{ url_for('update_client_goal', client_id=client.id, goal_id=g.id) }}" method="POST" style="margin:0;">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <input type="hidden" name="status" value="{{ 'active' if g.status == 'completed' else 'completed' }}">
-                  <button type="submit" class="ds-goal-checkbox {{ 'is-checked' if g.status == 'completed' else '' }}" aria-label="{{ 'Mark as not completed' if g.status == 'completed' else 'Mark as completed' }}">
-                    {% if g.status == 'completed' %}{{ ds_icon("check", 16) }}{% endif %}
-                  </button>
+                <form action="{{ url_for('delete_client_goal', client_id=client.id, goal_id=g.id) }}" method="POST" data-ds-confirm="{{ t('Delete this goal?') }}">
+                  {{ csrf() }}
+                  <button type="submit" class="ui-menu__item ui-menu__item--danger">{{ icon("trash") }}{{ t("Delete") }}</button>
                 </form>
-              {% else %}
-                <div class="ds-goal-checkbox {{ 'is-checked' if g.status == 'completed' else '' }}">
-                  {% if g.status == 'completed' %}{{ ds_icon("check", 16) }}{% endif %}
-                </div>
-              {% endif %}
-
-              <div class="ds-goal-card__body">
-                <div class="ds-goal-card__title">{{ g.title }}</div>
-                {% if g.status == 'paused' %}
-                  <div class="ds-goal-card__meta"><span class="ds-goal-paused-tag">Paused</span></div>
-                {% endif %}
               </div>
+            </details>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="ui-empty">{{ icon("target") }}<span>{{ t("No goals yet.") }}</span></div>
+  {% endif %}
+</section>
 
-              {% if is_admin %}
-                <div class="ds-goal-card__actions">
-                  {% if g.status != 'completed' %}
-                    <form action="{{ url_for('update_client_goal', client_id=client.id, goal_id=g.id) }}" method="POST" style="margin:0;">
-                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                      <input type="hidden" name="status" value="{{ 'active' if g.status == 'paused' else 'paused' }}">
-                      {{ ds_button("", type="submit", variant="ghost", size="sm", icon=("play" if g.status == "paused" else "pause"), attrs=('aria-label="' ~ ('Resume goal' if g.status == 'paused' else 'Pause goal') ~ '"')) }}
-                    </form>
-                  {% endif %}
-                  <form action="{{ url_for('delete_client_goal', client_id=client.id, goal_id=g.id) }}" method="POST" data-ds-confirm="Delete this goal?" style="margin:0;">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    {{ ds_button("", type="submit", variant="ghost", size="sm", icon="trash", attrs='aria-label="Delete goal"') }}
-                  </form>
-                </div>
-              {% endif %}
-            </div>
-          {% endfor %}
-        </div>
-      {% else %}
-        <div class="ds-empty-icon">
-          {{ ds_icon("target", 32) }}
-          <span>No goals set yet.</span>
-        </div>
-      {% endif %}
-    {% endcall %}
+{# ---------- Notes ---------- #}
+<section class="ui-card" aria-labelledby="notesTitle">
+  <div class="ui-card__head">
+    <span class="ui-card__title" id="notesTitle">{{ t("Notes") }}</span>
+    {{ button(t("Add"), variant="quiet", size="sm", icon_name="plus", attrs='data-ds-modal-open="addNoteSheet"') }}
   </div>
-</div>
+  {% if notes %}
+    <div class="ui-rows">
+      {% for n in notes %}
+        <div class="ui-row" style="align-items:flex-start">
+          <div class="ui-row__main">
+            <span style="white-space:pre-line;overflow-wrap:anywhere">{{ n.text }}</span>
+            <span class="ui-row__sub">{{ short_date(n.created_at) }} {{ n.created_at.year }} · {{ t("Coach") if n.created_by_role == "admin" else t("Client") }}{% if n.is_private %} · {{ t("Private") }}{% endif %}</span>
+          </div>
+          {% if is_admin %}
+            <form action="{{ url_for('delete_client_note', client_id=client.id, note_id=n.id) }}" method="POST" data-ds-confirm="{{ t('Delete this note?') }}">
+              {{ csrf() }}
+              <button type="submit" class="ui-iconbtn" aria-label="{{ t('Delete') }}" style="width:36px;height:36px;border:0;background:transparent">{{ icon("trash", 18) }}</button>
+            </form>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="ui-empty">{{ icon("note") }}<span>{{ t("No notes yet.") }}</span></div>
+  {% endif %}
+</section>
 
-{% call ds_modal("addGoalModal", "Add Goal") %}
-  <form action="{{ url_for('add_client_goal', client_id=client.id) }}" method="POST">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    {{ ds_input("title", label="Name your goal", placeholder="e.g. Lose 4kg by summer", required=True, attrs='maxlength="120"') }}
-    {{ ds_button("Add Goal", type="submit", block=True) }}
-  </form>
-{% endcall %}
-
-{% call ds_modal("logSessionModal", "Log Session") %}
-  <form id="logSessionForm" action="{{ url_for('add_session', client_id=client.id) }}" method="POST">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    {{ ds_input("session_date", label="Session date", type="date", hint="Optional, defaults to today") }}
-    {{ ds_input("note", label="Note", placeholder="Optional note (Push / Pull / Rehab)") }}
-    {{ ds_button("Log Session", type="submit", block=True) }}
-  </form>
-{% endcall %}
-
-{% call ds_modal("calendarAppointmentModal", "Calendar Actions") %}
-  <div id="calendarActionDateLabel" class="ds-field__hint" style="margin-bottom:var(--ds-space-4);">Select a day</div>
-
-  {% call ds_card(title="Log Session") %}
-    <form action="{{ url_for('add_session', client_id=client.id) }}" method="POST">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input id="calendarSessionDate" type="hidden" name="session_date">
-      {{ ds_input("note", label="Note", placeholder="Optional note (Push / Pull / Rehab)", attrs='maxlength="200"') }}
-      {{ ds_button("Log Session For Selected Day", type="submit", variant="secondary", block=True) }}
-    </form>
-  {% endcall %}
-
-  {% call ds_card(title="Appointment") %}
-    <form action="{{ url_for('add_appointment', client_id=client.id) }}" method="POST">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      {{ ds_input("scheduled_for", label="Date & time", type="datetime-local", required=True, id="calendarAppointmentDatetime") }}
-      {{ ds_input("note", label="Note", placeholder="Optional appointment note", attrs='maxlength="200"') }}
-      <div class="ds-modal__actions">
-        {{ ds_button(("Add Appointment" if is_admin else "Request Appointment"), type="submit") }}
-        {{ ds_button("Close", variant="secondary", attrs='id="closeAppointmentModalBtn"') }}
+{# ---------- Session history ---------- #}
+<details class="ui-section">
+  <summary>
+    <span class="ui-section__icon">{{ icon("clock") }}</span>
+    <span class="ui-row__main">
+      <span class="ui-row__title">{{ t("Session history") }}</span>
+      <span class="ui-row__sub">{{ t("{n} sessions logged", n=total_sessions) }}</span>
+    </span>
+    <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  </summary>
+  <div class="ui-section__body">
+    {% if sessions %}
+      <div class="ui-rows">
+        {% for s in sessions %}
+          <div class="ui-row">
+            <div class="ui-row__main">
+              <span class="ui-row__title">{{ weekday_name(s.date.date())[:3] }}, {{ short_date(s.date) }} {{ s.date.year }}</span>
+              {% if s.note %}<span class="ui-row__sub">{{ s.note }}</span>{% endif %}
+            </div>
+            {% if is_admin %}
+              <form action="{{ url_for('delete_session', client_id=client.id, session_id=s.id) }}" method="POST" data-ds-confirm="{{ t('Delete this session?') }}">
+                {{ csrf() }}
+                <button type="submit" class="ui-iconbtn" aria-label="{{ t('Delete') }}" style="width:36px;height:36px;border:0;background:transparent">{{ icon("trash", 18) }}</button>
+              </form>
+            {% endif %}
+          </div>
+        {% endfor %}
       </div>
-    </form>
-  {% endcall %}
-{% endcall %}
+    {% else %}
+      <div class="ui-empty">{{ icon("clock") }}<span>{{ t("No sessions logged yet.") }}</span></div>
+    {% endif %}
+  </div>
+</details>
 
-{% call ds_modal("scheduleAppointmentModal", ("Add Appointment" if is_admin else "Request Appointment")) %}
-  <form action="{{ url_for('add_appointment', client_id=client.id) }}" method="POST">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    {{ ds_input("scheduled_for", label="Date & time", type="datetime-local", required=True) }}
-    {{ ds_input("note", label="Note", placeholder="Optional appointment note", attrs='maxlength="200"') }}
-    {{ ds_button(("Add Appointment" if is_admin else "Request Appointment"), type="submit", block=True) }}
-  </form>
-{% endcall %}
+{# ---------- Coach only: details and login ---------- #}
+{% if is_admin %}
+  <section class="ui-card" aria-labelledby="detailsTitle">
+    <div class="ui-card__head">
+      <span class="ui-card__title" id="detailsTitle">{{ t("Details") }}</span>
+      {{ button(t("Edit"), variant="quiet", size="sm", icon_name="edit", attrs='data-ds-modal-open="editClientSheet"') }}
+    </div>
+    <div class="ui-rows">
+      <div class="ui-row"><span class="ui-row__main"><span class="ui-row__sub">{{ t("Phone") }}</span><span class="ui-row__title">{{ client.phone or "–" }}</span></span></div>
+      <div class="ui-row"><span class="ui-row__main"><span class="ui-row__sub">{{ t("Training plan") }}</span><span class="ui-row__title">{{ client.plan or "–" }}</span></span></div>
+      <div class="ui-row"><span class="ui-row__main"><span class="ui-row__sub">{{ t("Sessions per week") }}</span><span class="ui-row__title">{{ sessions_per_week or 0 }}</span></span></div>
+    </div>
+  </section>
+
+  <section class="ui-card" id="login" aria-labelledby="loginTitle">
+    <span class="ui-card__title" id="loginTitle">{{ t("Login and access") }}</span>
+    {% if not client_user %}
+      <p class="ui-muted">{{ t("Create a login so {name} can use the app.", name=client.name.split()[0]) }}</p>
+      <form class="ui-form" action="{{ url_for('create_client_login', client_id=client.id) }}" method="POST">
+        {{ csrf() }}
+        {{ field("username", t("Username"), id="newClientUsername", required=True, attrs='autocomplete="off" autocapitalize="none" pattern="[A-Za-z0-9._-]+"') }}
+        {{ password_field("password", t("Temporary password"), "newClientPassword", autocomplete="new-password", required=True, hint=t("They will be asked to change it when they first log in.")) }}
+        {{ button(t("Create login"), type="submit", block=True) }}
+      </form>
+    {% else %}
+      <div class="ui-rows">
+        <div class="ui-row">
+          <span class="ui-row__main"><span class="ui-row__sub">{{ t("Username") }}</span><span class="ui-row__title">{{ client_user.username }}</span></span>
+          {% if client_user.role == "disabled" %}{{ pill(t("Deactivated"), "bad") }}{% elif client_online_now %}{{ pill(t("Online now"), "good") }}{% else %}{{ pill(t("Active"), "plain") }}{% endif %}
+        </div>
+        <div class="ui-row">
+          <span class="ui-row__main"><span class="ui-row__sub">{{ t("Last seen") }}</span><span class="ui-row__title">{{ client_last_seen_display }}</span></span>
+        </div>
+      </div>
+
+      <details class="ui-section" style="background:var(--sand)">
+        <summary><span class="ui-section__icon">{{ icon("lock") }}</span><span class="ui-row__main"><span class="ui-row__title">{{ t("Reset password") }}</span></span>
+          <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+        <div class="ui-section__body">
+          <form class="ui-form" action="{{ url_for('admin_reset_client_password', client_id=client.id) }}" method="POST">
+            {{ csrf() }}
+            {{ password_field("new_password", t("New temporary password"), "resetClientPassword", autocomplete="new-password", required=True) }}
+            {{ button(t("Reset password"), type="submit", block=True) }}
+          </form>
+        </div>
+      </details>
+
+      <form class="ui-row" action="{{ url_for('update_client_budget_access', client_id=client.id) }}" method="POST" style="padding:0">
+        {{ csrf() }}<input type="hidden" name="enabled" value="{{ '0' if client_user.budget_access else '1' }}">
+        <span class="ui-row__main">
+          <span class="ui-row__title">{{ t("Personal budget tracker") }}</span>
+          <span class="ui-row__sub">{{ t("On") if client_user.budget_access else t("Off") }}</span>
+        </span>
+        {{ button(t("Turn off") if client_user.budget_access else t("Turn on"), type="submit", variant="secondary", size="sm") }}
+      </form>
+
+      {% if client_user.role == "disabled" %}
+        <form action="{{ url_for('reactivate_client_login', client_id=client.id) }}" method="POST">
+          {{ csrf() }}{{ button(t("Reactivate login"), type="submit", block=True) }}
+        </form>
+      {% else %}
+        <form action="{{ url_for('deactivate_client_login', client_id=client.id) }}" method="POST" data-ds-confirm="{{ t('Deactivate this login? {name} will be logged out right away.', name=client.name.split()[0]) }}">
+          {{ csrf() }}{{ button(t("Deactivate login"), type="submit", variant="danger", block=True) }}
+        </form>
+      {% endif %}
+    {% endif %}
+  </section>
+{% endif %}
 
 <script>
   (function () {
-    const modal = document.getElementById("calendarAppointmentModal");
-    const datetimeInput = document.getElementById("calendarAppointmentDatetime");
-    const sessionDateInput = document.getElementById("calendarSessionDate");
-    const dateLabel = document.getElementById("calendarActionDateLabel");
-    const closeBtn = document.getElementById("closeAppointmentModalBtn");
-    if (!modal || !datetimeInput || !sessionDateInput || !dateLabel || !closeBtn) return;
-
-    function displayDate(dateStr) {
-      if (!dateStr) return "today";
-      const parts = dateStr.split("-");
-      if (parts.length !== 3) return dateStr;
-      return parts[2] + "/" + parts[1] + "/" + parts[0];
-    }
-
-    function openModal(dateStr) {
-      let selectedDate = dateStr;
-      if (dateStr) {
-        const current = datetimeInput.value || "";
-        const existingTime = current.includes("T") ? current.split("T")[1] : "";
-        const timePart = existingTime || "09:00";
-        datetimeInput.value = dateStr + "T" + timePart;
-      } else if (!datetimeInput.value) {
-        const now = new Date();
-        const y = now.getFullYear();
-        const m = String(now.getMonth() + 1).padStart(2, "0");
-        const d = String(now.getDate()).padStart(2, "0");
-        selectedDate = y + "-" + m + "-" + d;
-        datetimeInput.value = selectedDate + "T09:00";
-      } else {
-        selectedDate = datetimeInput.value.split("T")[0];
-      }
-      sessionDateInput.value = selectedDate || "";
-      dateLabel.textContent = "Selected day: " + displayDate(selectedDate);
-      modal.classList.add("is-open");
-      datetimeInput.focus();
-    }
-
-    function closeModal() {
-      modal.classList.remove("is-open");
-    }
-
-    closeBtn.addEventListener("click", closeModal);
-
-    modal.addEventListener("click", function (e) {
-      if (e.target === modal) closeModal();
-    });
-
-    document.querySelectorAll("[data-calendar-day]").forEach(function (cell) {
+    const sheet = document.getElementById("logSessionSheet");
+    const dateInput = document.getElementById("sessionDate");
+    if (!sheet || !dateInput) return;
+    document.querySelectorAll("[data-log-day]").forEach(function (cell) {
       cell.addEventListener("click", function () {
-        openModal(cell.getAttribute("data-calendar-day"));
+        dateInput.value = cell.getAttribute("data-log-day");
+        sheet.classList.add("is-open");
       });
     });
   })();

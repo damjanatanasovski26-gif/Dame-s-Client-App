@@ -1,13 +1,13 @@
 {
   "name": "Damjan's Client App",
   "short_name": "Damjan App",
-  "description": "Client training tracker for sessions, stats, appointments, and payments.",
+  "description": "Training sessions, food, progress and payments for coach and clients.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui", "browser"],
-  "background_color": "#0d1520",
-  "theme_color": "#0f1f33",
+  "background_color": "#F4EFE3",
+  "theme_color": "#F4EFE3",
   "categories": ["health", "fitness", "productivity"],
   "shortcuts": [
     {

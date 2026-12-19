@@ -895,7 +895,7 @@ class TrainerAppTests(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 200)
         self.assertIn(b"Imported 2 strength sets from Lyfta", resp.data)
-        self.assertIn(b"Poster Settings", resp.data)
+        self.assertIn(b"Progress poster", resp.data)
         self.assertIn(b"Triceps Pushdown", resp.data)
         self.assertIn(b"82.0 kg", resp.data)
 

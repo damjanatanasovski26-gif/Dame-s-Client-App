@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "ui.html" import icon, button, top, flash, field, password_field, csrf %}
+{% set title = t("Settings") %}
+
+{% block content %}
+{{ top(t("Settings"), eyebrow=app_name) }}
+
+{{ flash(msg, err) }}
+
+<section class="ui-card" aria-labelledby="langTitle">
+  <div class="ui-card__head">
+    <span class="ui-label" id="langTitle">{{ t("Language") }}</span>
+    <div class="ui-lang">
+      <a href="{{ url_for('set_language', code='en', next=request.path) }}" class="{{ 'is-active' if lang == 'en' }}">EN</a>
+      <a href="{{ url_for('set_language', code='mk', next=request.path) }}" class="{{ 'is-active' if lang == 'mk' }}">МК</a>
+    </div>
+  </div>
+</section>
+
+<section class="ui-card" aria-labelledby="dataTitle">
+  <span class="ui-label" id="dataTitle">{{ t("Data and exports") }}</span>
+  <div class="ui-rows">
+    <a class="ui-row" href="{{ url_for('export_clients_csv') }}">
+      <span class="ui-section__icon">{{ icon("download") }}</span>
+      <span class="ui-row__main"><span class="ui-row__title">{{ t("Download clients (CSV)") }}</span></span>
+    </a>
+    <a class="ui-row" href="{{ url_for('export_sessions_csv') }}">
+      <span class="ui-section__icon">{{ icon("download") }}</span>
+      <span class="ui-row__main"><span class="ui-row__title">{{ t("Download sessions (CSV)") }}</span></span>
+    </a>
+    <a class="ui-row" href="{{ url_for('export_payments_csv') }}">
+      <span class="ui-section__icon">{{ icon("download") }}</span>
+      <span class="ui-row__main"><span class="ui-row__title">{{ t("Download payments (CSV)") }}</span></span>
+    </a>
+    <a class="ui-row" href="{{ url_for('backup_database') }}">
+      <span class="ui-section__icon">{{ icon("download") }}</span>
+      <span class="ui-row__main"><span class="ui-row__title">{{ t("Download database backup") }}</span></span>
+    </a>
+    <form class="ui-row" action="{{ url_for('import_capnutra_admin') }}" method="POST"
+          data-ds-confirm="{{ t('Import CAPNUTRA foods into the shared nutrition library? This can take around a minute.') }}">
+      {{ csrf() }}
+      <span class="ui-section__icon">{{ icon("food") }}</span>
+      <span class="ui-row__main">
+        <span class="ui-row__title">{{ t("Import CAPNUTRA foods") }}</span>
+        <span class="ui-row__sub">{{ t("Adds or updates the shared food library. Takes about a minute.") }}</span>
+      </span>
+      <span class="ui-row__end">{{ button(t("Open"), type="submit", variant="secondary", size="sm") }}</span>
+    </form>
+  </div>
+</section>
+
+<details class="ui-section" {% if err %}open{% endif %}>
+  <summary>
+    <span class="ui-section__icon">{{ icon("lock") }}</span>
+    <span class="ui-row__main">
+      <span class="ui-row__title">{{ t("Your login") }}</span>
+      <span class="ui-row__sub">{{ admin_user.username if admin_user else "" }}</span>
+    </span>
+    <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  </summary>
+  <div class="ui-section__body">
+    <form class="ui-form" action="{{ url_for('change_admin_credentials') }}" method="POST">
+      {{ csrf() }}
+      {{ password_field("current_password", t("Current password"), "adminCurrentPassword", required=True) }}
+      {{ field("new_username", t("New username"), value=(admin_user.username if admin_user else ""), id="adminNewUsername", required=True, attrs='autocomplete="username" pattern="[A-Za-z0-9._-]+" maxlength="80"') }}
+      {{ password_field("new_password", t("New password"), "adminNewPassword", autocomplete="new-password", minlength=6, hint=t("Leave empty to keep your current password.")) }}
+      {{ password_field("confirm_password", t("Confirm new password"), "adminConfirmPassword", autocomplete="new-password", minlength=6) }}
+      {{ button(t("Update login"), type="submit", block=True) }}
+    </form>
+  </div>
+</details>
+
+<section class="ui-card" aria-labelledby="appTitle">
+  <span class="ui-label" id="appTitle">{{ t("App") }}</span>
+  <div class="ui-rows">
+    <button type="button" class="ui-row" data-install-menu hidden>
+      <span class="ui-section__icon">{{ icon("install") }}</span>
+      <span class="ui-row__main"><span class="ui-row__title">{{ t("Install app") }}</span></span>
+    </button>
+    <a class="ui-row" href="{{ url_for('logout') }}">
+      <span class="ui-section__icon">{{ icon("logout") }}</span>
+      <span class="ui-row__main"><span class="ui-row__title">{{ t("Log out") }}</span></span>
+    </a>
+  </div>
+</section>
+{% endblock %}

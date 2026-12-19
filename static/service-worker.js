@@ -1,11 +1,11 @@
-const CACHE_NAME = "trainer-app-v52";
+const CACHE_NAME = "trainer-app-v53";
 const APP_SHELL = [
-  "/manifest.webmanifest?v=4",
-  "/static/images/settings.png?v=2",
-  "/static/images/coach.png?v=2",
+  "/manifest.webmanifest?v=5",
+  "/static/images/coach.png",
   "/static/images/social/instagram.png",
   "/static/images/social/facebook.png",
-  "/static/images/social/viber.png",
+  "/static/fonts/SofiaSansCondensed-Variable.woff2",
+  "/static/fonts/Manrope-Variable.woff2",
   "/static/offline.html"
 ];
 

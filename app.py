@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for, session, Response, send_file, abort, jsonify
+from flask import Flask, render_template, request, redirect, url_for, session, Response, send_file, abort, jsonify, has_request_context
 from flask_migrate import Migrate
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import func, or_
@@ -19,12 +19,14 @@ import secrets
 import re
 import shutil
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlparse
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from math import ceil
 from werkzeug.utils import secure_filename
 import uuid
+
+import i18n
 
 try:
     import pytesseract
@@ -134,6 +136,9 @@ app.config["PUSH_VAPID_PUBLIC_KEY"] = os.environ.get("PUSH_VAPID_PUBLIC_KEY", ""
 app.config["PUSH_VAPID_PRIVATE_KEY"] = os.environ.get("PUSH_VAPID_PRIVATE_KEY", "").strip()
 app.config["PUSH_VAPID_SUBJECT"] = os.environ.get("PUSH_VAPID_SUBJECT", "mailto:admin@example.com").strip()
 app.config["APP_TIMEZONE"] = os.environ.get("APP_TIMEZONE", "Europe/Skopje").strip()
+app.config["APP_NAME"] = os.environ.get("APP_NAME", "Atanasovski Coaching").strip()
+app.config["APP_SHORT_NAME"] = os.environ.get("APP_SHORT_NAME", "Atanasovski").strip()
+app.config["COACH_NAME"] = os.environ.get("COACH_NAME", "Dame").strip()
 
 try:
     APP_TZ = ZoneInfo(app.config["APP_TIMEZONE"])
@@ -152,7 +157,13 @@ migrate = Migrate(app, db)
 
 @app.route("/manifest.webmanifest")
 def pwa_manifest():
-    return app.send_static_file("manifest.webmanifest")
+    with app.open_resource("static/manifest.webmanifest") as fh:
+        manifest = json.load(fh)
+    manifest["name"] = app.config["APP_NAME"]
+    manifest["short_name"] = app.config["APP_SHORT_NAME"]
+    resp = jsonify(manifest)
+    resp.headers["Content-Type"] = "application/manifest+json"
+    return resp
 
 
 @app.route("/service-worker.js")
@@ -240,6 +251,82 @@ def inject_asset_v():
     return {"asset_v": asset_v}
 
 
+LANG_COOKIE = "lang"
+
+
+def current_lang():
+    lang = request.cookies.get(LANG_COOKIE) if has_request_context() else None
+    return lang if lang in i18n.LANGUAGES else i18n.DEFAULT_LANGUAGE
+
+
+def t(text, **kwargs):
+    return i18n.translate(current_lang(), text, **kwargs)
+
+
+def month_name(month: int):
+    return t(i18n.MONTHS[month - 1])
+
+
+def weekday_name(d: date):
+    return t(i18n.WEEKDAYS[d.weekday()])
+
+
+def short_date(d):
+    """'29 Dec' in English, '29 дек' in Macedonian."""
+    if not d:
+        return ""
+    return f"{d.day} {month_name(d.month)[:3]}"
+
+
+def due_label(days_left: int):
+    if days_left < -1:
+        return t("Overdue {n} days", n=abs(days_left))
+    if days_left == -1:
+        return t("Overdue 1 day")
+    if days_left == 0:
+        return t("Due today")
+    if days_left == 1:
+        return t("Due tomorrow")
+    return t("Due in {n} days", n=days_left)
+
+
+# Globals (not a context processor) so macros imported from ui.html can use them too.
+app.jinja_env.globals.update(
+    t=t,
+    csrf_token=get_csrf_token,
+    short_date=short_date,
+    month_name=month_name,
+    weekday_name=weekday_name,
+    due_label=due_label,
+)
+
+
+@app.context_processor
+def inject_ui_helpers():
+    return {
+        "lang": current_lang(),
+        "app_name": app.config["APP_NAME"],
+        "viewer_is_admin": session.get("role") == "admin",
+        "viewer_client_id": session.get("client_id"),
+    }
+
+
+@app.route("/lang/<code>")
+def set_language(code):
+    target = request.args.get("next") or request.referrer or url_for("index")
+    # Only ever bounce back within this site.
+    parsed = urlparse(target)
+    target = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+    if (parsed.netloc and parsed.netloc != request.host) or not target.startswith("/") \
+            or target.startswith("//") or "\\" in target:
+        target = url_for("index")
+    resp = redirect(target)
+    if code in i18n.LANGUAGES:
+        resp.set_cookie(LANG_COOKIE, code, max_age=365 * 24 * 3600, samesite="Lax",
+                        secure=app.config["SESSION_COOKIE_SECURE"], httponly=True)
+    return resp
+
+
 @app.template_filter("mkd")
 def format_mkd(value):
     try:
@@ -290,6 +377,26 @@ def enforce_https():
     is_https = request.is_secure or request.headers.get("X-Forwarded-Proto", "").lower() == "https"
     if not is_https:
         return redirect(request.url.replace("http://", "https://", 1), code=301)
+
+
+@app.after_request
+def return_to_overview(resp):
+    """Quick actions on a client's overview post return_to=overview; send them back there.
+
+    Action routes redirect to the sub-page they belong to (e.g. ?tab=stats). Rewriting the
+    redirect here keeps every route unchanged while the overview's quick-add sheets return
+    to the overview with the same msg/err.
+    """
+    if request.method != "POST" or resp.status_code not in (301, 302, 303):
+        return resp
+    if request.form.get("return_to") != "overview":
+        return resp
+    location = urlparse(resp.headers.get("Location", ""))
+    if not re.fullmatch(r"/client/\d+", location.path):
+        return resp
+    params = [(k, v) for k, v in parse_qsl(location.query) if k in ("msg", "err")]
+    resp.headers["Location"] = location.path + (f"?{urlencode(params)}" if params else "")
+    return resp
 
 
 @app.after_request
@@ -597,7 +704,7 @@ def login_required(view):
             err = "You must set a new password before using other tabs."
             if "ajax" in request.path or request.is_json:
                 return jsonify({"ok": False, "error": err}), 403
-            return redirect(url_for("client_profile", client_id=user.client_id, tab="info", err=err))
+            return redirect(url_for("client_profile", client_id=user.client_id, tab="me", err=err))
         return view(*args, **kwargs)
     return wrapped
 
@@ -2582,7 +2689,7 @@ def validate_uploaded_image(file_storage, *, max_bytes: int | None = None):
 
 
 def parse_phone(value):
-    phone = (value or "").strip()
+    phone = re.sub(r"[\s-]", "", value or "")
     if phone == "":
         return ""
     if not re.fullmatch(r"\+?\d+", phone):
@@ -3234,7 +3341,7 @@ def login():
                 if user.role == "admin":
                     return redirect(url_for("index"))
                 if user.client_id:
-                    return redirect(url_for("client_profile", client_id=user.client_id, tab="info"))
+                    return redirect(url_for("client_profile", client_id=user.client_id))
         return render_template("login.html", err=None, lock_seconds=None)
 
     username = (request.form.get("username") or "").strip()
@@ -3270,10 +3377,10 @@ def login():
         return redirect(url_for(
             "client_profile",
             client_id=user.client_id,
-            tab="info",
+            tab="me",
             err="You must set a new password before using other tabs."
         ))
-    return redirect(url_for("client_profile", client_id=user.client_id, tab="info"))
+    return redirect(url_for("client_profile", client_id=user.client_id))
 
 
 @app.route("/logout")
@@ -3291,45 +3398,81 @@ def index():
     if not is_admin():
         # client users go straight to their profile
         cid = current_client_id()
-        return redirect(url_for("client_profile", client_id=cid, tab="info"))
+        return redirect(url_for("client_profile", client_id=cid))
 
     show_inactive = truthy(request.args.get("show_inactive", "0"))
-    clients_query = Client.query.order_by(Client.created_at.desc())
+    clients_query = Client.query.order_by(Client.name.asc())
     clients = clients_query.all() if show_inactive else clients_query.filter_by(is_active=True).all()
     hidden_clients_count = Client.query.filter_by(is_active=False).count()
+    today = local_today()
+
+    client_rows = []
     payment_alerts = []
+    week_used = 0
+    week_allowed = 0
     for c in clients:
+        spw, status = get_current_plan(c.id)
+        sessions_per_week = spw if spw is not None else (c.weekly_sessions or 0)
+        used, _remaining, _bonus, allowed = compute_sessions(c, sessions_per_week)
+        client_rows.append({"client": c, "status": status, "used": used, "allowed": allowed})
         if not c.is_active:
             continue
-        _spw, status = get_current_plan(c.id)
-        if not status:
-            continue
-        days_left = status["days_left"]
-        if days_left < 0:
+        week_used += used
+        week_allowed += allowed
+        if status and status["days_left"] <= 7:
             payment_alerts.append({
                 "client": c,
-                "tone": "overdue",
-                "label": f"Overdue by {abs(days_left)} day(s)",
-                "days_left": days_left,
-            })
-        elif days_left <= 7:
-            payment_alerts.append({
-                "client": c,
-                "tone": "due-soon",
-                "label": f"Due in {days_left} day(s)",
-                "days_left": days_left,
+                "tone": "overdue" if status["days_left"] < 0 else "due-soon",
+                "label": due_label(status["days_left"]),
+                "days_left": status["days_left"],
             })
     payment_alerts.sort(key=lambda x: x["days_left"])
-    err = request.args.get("err")
-    msg = request.args.get("msg")
+
+    appointment_requests = (
+        db.session.query(Appointment, Client)
+        .join(Client, Client.id == Appointment.client_id)
+        .filter(Appointment.status == "requested", Appointment.created_by_role == "client")
+        .filter(Appointment.scheduled_for >= datetime(today.year, today.month, today.day))
+        .order_by(Appointment.scheduled_for.asc())
+        .all()
+    )
+
+    month_start = datetime(today.year, today.month, 1)
+    month_payments = Payment.query.filter(Payment.paid_on >= month_start).all()
+
+    hour = datetime.now(APP_TZ).hour
+    greeting = "Good morning, {name}" if hour < 12 else ("Good afternoon, {name}" if hour < 18 else "Good evening, {name}")
+
     return render_template(
         "index.html",
-        clients=clients,
-        err=err,
-        msg=msg,
+        client_rows=client_rows,
+        err=request.args.get("err"),
+        msg=request.args.get("msg"),
         payment_alerts=payment_alerts,
+        appointment_requests=appointment_requests,
+        week_used=week_used,
+        week_allowed=week_allowed,
+        month_income=sum(p.amount_paid or 0 for p in month_payments),
+        month_payment_count=len(month_payments),
+        greeting=t(greeting, name=app.config["COACH_NAME"]),
+        today=today,
         show_inactive=show_inactive,
         hidden_clients_count=hidden_clients_count,
+        nav="home",
+    )
+
+
+@app.route("/settings")
+@login_required
+def settings_page():
+    if not is_admin():
+        return redirect(url_for("client_profile", client_id=current_client_id(), tab="me"))
+    return render_template(
+        "settings.html",
+        admin_user=current_user(),
+        err=request.args.get("err"),
+        msg=request.args.get("msg"),
+        nav="settings",
     )
 
 
@@ -3344,8 +3487,27 @@ def budget_tracker():
     ws = week_start(requested or local_today())
     view = build_budget_week_view(user.id, ws)
 
+    coming_due = []
+    month_income = 0
+    month_payment_count = 0
+    if is_admin():
+        today = local_today()
+        for c in Client.query.filter_by(is_active=True).order_by(Client.name.asc()).all():
+            _spw, status = get_current_plan(c.id)
+            if status and status["days_left"] <= 30:
+                coming_due.append({"client": c, "status": status})
+        coming_due.sort(key=lambda row: row["status"]["days_left"])
+        month_payments = Payment.query.filter(Payment.paid_on >= datetime(today.year, today.month, 1)).all()
+        month_income = sum(p.amount_paid or 0 for p in month_payments)
+        month_payment_count = len(month_payments)
+
     return render_template(
         "budget.html",
+        nav="money" if is_admin() else "me",
+        coming_due=coming_due,
+        month_income=month_income,
+        month_payment_count=month_payment_count,
+        today=local_today(),
         title="Weekly Budget",
         view=view,
         prev_week=(ws - timedelta(days=7)).isoformat(),
@@ -3354,7 +3516,7 @@ def budget_tracker():
         is_current_week=(ws == week_start(local_today())),
         all_time_savings=compute_all_time_savings(user.id),
         is_admin=is_admin(),
-        back_url=(url_for("index") if is_admin() else url_for("client_profile", client_id=user.client_id, tab="info")),
+        back_url=(url_for("index") if is_admin() else url_for("client_profile", client_id=user.client_id, tab="me")),
         err=request.args.get("err"),
         msg=request.args.get("msg"),
     )
@@ -3401,7 +3563,7 @@ def log_budget_day():
         amount = round(max(0.0, float(raw)))
     except ValueError:
         if is_ajax:
-            return jsonify({"ok": False, "error": "Enter a valid amount spent."}), 400
+            return jsonify({"ok": False, "error": t("Enter a valid amount spent.")}), 400
         return redirect(url_for("budget_tracker", week=week_start(d).isoformat(), err="Enter a valid amount spent."))
 
     entry = BudgetDay.query.filter_by(user_id=user.id, day=d).first()
@@ -3450,7 +3612,7 @@ def client_profile(client_id):
 
     client = get_or_404(Client, client_id)
     seed_reference_foods()
-    tab = request.args.get("tab", "info")
+    tab = request.args.get("tab") or "overview"
     nutrition_date = parse_iso_date(request.args.get("nutrition_date")) or local_today()
     strength_exercise = (request.args.get("strength_exercise") or "").strip()
     poster_start_raw = None
@@ -3465,11 +3627,15 @@ def client_profile(client_id):
     # Keep client navigation on allowed tabs only.
     if not is_admin() and tab in ("payments", "strength"):
         return redirect(url_for("client_profile", client_id=client.id, tab="info"))
-    if not is_admin() and viewer and viewer.must_change_password and tab != "info":
+    if tab not in ("overview", "info", "stats", "nutrition", "strength", "payments", "me"):
+        tab = "overview"
+    if is_admin() and tab == "me":
+        tab = "overview"
+    if not is_admin() and viewer and viewer.must_change_password and tab != "me":
         return redirect(url_for(
             "client_profile",
             client_id=client.id,
-            tab="info",
+            tab="me",
             err="You must set a new password before using other tabs."
         ))
 
@@ -3714,10 +3880,27 @@ def client_profile(client_id):
     if not milestones:
         milestones.append("First milestone pending")
 
+    now_local = datetime.now(APP_TZ).replace(tzinfo=None)
+    upcoming_appointments = [
+        a for a in appointments
+        if a.status in ("requested", "confirmed") and a.scheduled_for >= now_local - timedelta(hours=2)
+    ]
+    days_since_weight = (local_today() - weight_latest.date.date()).days if weight_latest else None
+    if is_admin():
+        nav = "home"
+    else:
+        nav = {"overview": "today", "info": "today", "nutrition": "today", "stats": "progress", "me": "me"}.get(tab, "today")
+
     return render_template(
         "client.html",
         client=client,
         tab=tab,
+        nav=nav,
+        upcoming_appointments=upcoming_appointments,
+        days_since_weight=days_since_weight,
+        active_goals=[g for g in goals if g.status == "active"],
+        push_configured=push_notifications_configured(),
+        today=local_today(),
         page_class="nutrition-shell" if tab == "nutrition" else ("strength-shell" if tab == "strength" else ""),
         err=err,
         msg=msg,
@@ -4020,7 +4203,7 @@ def change_admin_credentials():
 
     admin_user = User.query.filter_by(id=session.get("user_id"), role="admin").first()
     if not admin_user:
-        return redirect(url_for("index", err="Admin user not found."))
+        return redirect(url_for("settings_page", err="Admin user not found."))
 
     current_password = request.form.get("current_password") or ""
     new_username = (request.form.get("new_username") or "").strip()
@@ -4028,31 +4211,31 @@ def change_admin_credentials():
     confirm_password = request.form.get("confirm_password") or ""
 
     if not check_password_hash(admin_user.password_hash, current_password):
-        return redirect(url_for("index", err="Current password is incorrect."))
+        return redirect(url_for("settings_page", err="Current password is incorrect."))
 
     if not new_username:
-        return redirect(url_for("index", err="New username is required."))
+        return redirect(url_for("settings_page", err="New username is required."))
     if len(new_username) > 80:
-        return redirect(url_for("index", err="Username is too long."))
+        return redirect(url_for("settings_page", err="Username is too long."))
     if not re.fullmatch(r"[A-Za-z0-9._-]+", new_username):
-        return redirect(url_for("index", err="Username can only contain letters, numbers, dot, underscore, and hyphen."))
+        return redirect(url_for("settings_page", err="Username can only contain letters, numbers, dot, underscore, and hyphen."))
 
     existing_username = User.query.filter_by(username=new_username).first()
     if existing_username and existing_username.id != admin_user.id:
-        return redirect(url_for("index", err="Username is already taken."))
+        return redirect(url_for("settings_page", err="Username is already taken."))
 
     changing_password = bool(new_password or confirm_password)
     if changing_password:
         if len(new_password) < 6:
-            return redirect(url_for("index", err="New password must be at least 6 characters."))
+            return redirect(url_for("settings_page", err="New password must be at least 6 characters."))
         if new_password != confirm_password:
-            return redirect(url_for("index", err="New password and confirmation do not match."))
+            return redirect(url_for("settings_page", err="New password and confirmation do not match."))
         admin_user.password_hash = generate_password_hash(new_password)
 
     admin_user.username = new_username
     db.session.commit()
 
-    return redirect(url_for("index", msg="Admin credentials updated."))
+    return redirect(url_for("settings_page", msg="Admin credentials updated."))
 
 
 @app.route("/add", methods=["POST"])
@@ -4070,7 +4253,7 @@ def add_client():
     new_client = Client(name=name, phone=phone, plan=plan, weekly_sessions=0)
     db.session.add(new_client)
     db.session.commit()
-    return redirect(url_for("index"))
+    return redirect(url_for("client_profile", client_id=new_client.id, msg="Client added."))
 
 
 @app.route("/delete/<int:client_id>", methods=["POST"])
@@ -4196,10 +4379,10 @@ def update_client_phone(client_id):
     client = get_or_404(Client, client_id)
     phone = parse_phone(request.form.get("phone"))
     if phone is None:
-        return redirect(url_for("client_profile", client_id=client.id, tab="info", err="Phone can contain only digits and an optional leading +."))
+        return redirect(url_for("client_profile", client_id=client.id, tab="me", err="Phone can contain only digits and an optional leading +."))
     client.phone = phone
     db.session.commit()
-    return redirect(url_for("client_profile", client_id=client.id, tab="info", msg="Phone updated"))
+    return redirect(url_for("client_profile", client_id=client.id, tab="me", msg="Phone updated"))
 
 
 @app.route("/client/<int:client_id>/update", methods=["POST"], endpoint="update_client")
@@ -4342,7 +4525,7 @@ def update_calorie_target(client_id):
 @login_required
 def update_calorie_target_ajax(client_id):
     if not is_admin() and current_client_id() != client_id:
-        return jsonify({"success": False, "error": "Forbidden"}), 403
+        return jsonify({"success": False, "error": t("Forbidden")}), 403
 
     client = get_or_404(Client, client_id)
     target_raw = (request.form.get("daily_calorie_target") or "").strip()
@@ -4360,16 +4543,16 @@ def update_calorie_target_ajax(client_id):
         nutrition_summary = build_nutrition_summary(food_logs, client.daily_calorie_target)
         return jsonify({
             "success": True,
-            "message": "Daily calorie target cleared.",
+            "message": t("Daily calorie target cleared."),
             "nutrition_summary": nutrition_summary_payload(nutrition_summary),
         })
 
     try:
         target = int(target_raw)
     except ValueError:
-        return jsonify({"success": False, "error": "Daily calorie target must be a whole number."}), 400
+        return jsonify({"success": False, "error": t("Daily calorie target must be a whole number.")}), 400
     if target <= 0:
-        return jsonify({"success": False, "error": "Daily calorie target must be greater than 0."}), 400
+        return jsonify({"success": False, "error": t("Daily calorie target must be greater than 0.")}), 400
 
     client.daily_calorie_target = target
     db.session.commit()
@@ -4384,7 +4567,7 @@ def update_calorie_target_ajax(client_id):
 
     return jsonify({
         "success": True,
-        "message": "Daily calorie target updated!",
+        "message": t("Daily calorie target updated!"),
         "nutrition_summary": nutrition_summary_payload(nutrition_summary),
     })
 
@@ -4393,12 +4576,12 @@ def update_calorie_target_ajax(client_id):
 @login_required
 def nutrition_day_summary_ajax(client_id):
     if not is_admin() and current_client_id() != client_id:
-        return jsonify({"success": False, "error": "Forbidden"}), 403
+        return jsonify({"success": False, "error": t("Forbidden")}), 403
 
     client = get_or_404(Client, client_id)
     nutrition_date = parse_iso_date(request.args.get("nutrition_date")) or local_today()
     if nutrition_date > local_today():
-        return jsonify({"success": False, "error": "Future days are not available."}), 400
+        return jsonify({"success": False, "error": t("Future days are not available.")}), 400
 
     food_logs = (
         FoodLogEntry.query.filter_by(client_id=client.id, logged_for=nutrition_date)
@@ -4409,7 +4592,7 @@ def nutrition_day_summary_ajax(client_id):
     return jsonify({
         "success": True,
         "nutrition_date": nutrition_date.isoformat(),
-        "date_label": nutrition_day_label(nutrition_date),
+        "date_label": t(nutrition_day_label(nutrition_date)),
         "date_display": nutrition_date.strftime("%d/%m/%Y"),
         "is_today": nutrition_date == local_today(),
         "nutrition_summary": nutrition_summary_payload(nutrition_summary),
@@ -4620,7 +4803,7 @@ def add_food_log_entry(client_id):
 @login_required
 def add_food_log_entry_ajax(client_id):
     if not is_admin() and current_client_id() != client_id:
-        return jsonify({"success": False, "error": "Forbidden"}), 403
+        return jsonify({"success": False, "error": t("Forbidden")}), 403
 
     client = get_or_404(Client, client_id)
     logged_for = parse_iso_date(request.form.get("logged_for")) or local_today()
@@ -4648,7 +4831,7 @@ def add_food_log_entry_ajax(client_id):
         food_id = 0
     food = get_accessible_food(client.id, food_id)
     if not food:
-        return jsonify({"success": False, "error": "Select a food from your library first."}), 400
+        return jsonify({"success": False, "error": t("Select a food from your library first.")}), 400
 
     quantity_grams, err = parse_positive_float(request.form.get("quantity_grams"), "Quantity in grams")
     if err:
@@ -4684,7 +4867,7 @@ def add_food_log_entry_ajax(client_id):
 
     return jsonify({
         "success": True,
-        "message": "Food logged successfully!",
+        "message": t("Food logged successfully!"),
         "nutrition_summary": nutrition_summary_payload(nutrition_summary),
     })
 
@@ -4755,20 +4938,20 @@ def scan_food_label(client_id):
 @login_required
 def scan_food_label_ajax(client_id):
     if not is_admin() and current_client_id() != client_id:
-        return jsonify({"success": False, "error": "Forbidden"}), 403
+        return jsonify({"success": False, "error": t("Forbidden")}), 403
 
     client = get_or_404(Client, client_id)
     if not label_scan_enabled():
         return jsonify({
             "success": False,
-            "error": "Label OCR is not enabled yet. Add GOOGLE_VISION_API_KEY or install Tesseract OCR first.",
+            "error": t("Label OCR is not enabled yet. Add GOOGLE_VISION_API_KEY or install Tesseract OCR first."),
         }), 400
 
     label_file = request.files.get("label_photo")
     if not label_file or not label_file.filename:
-        return jsonify({"success": False, "error": "Choose a nutrition label image first."}), 400
+        return jsonify({"success": False, "error": t("Choose a nutrition label image first.")}), 400
     if not allowed_photo_file(label_file.filename):
-        return jsonify({"success": False, "error": "Use a JPG, PNG, or WEBP image for label scanning."}), 400
+        return jsonify({"success": False, "error": t("Use a JPG, PNG, or WEBP image for label scanning.")}), 400
 
     label_name = (request.form.get("label_name") or "").strip()
     brand = (request.form.get("label_brand") or "").strip() or None
@@ -4782,7 +4965,7 @@ def scan_food_label_ajax(client_id):
     except RuntimeError as exc:
         return jsonify({"success": False, "error": str(exc)}), 400
     except Exception:
-        return jsonify({"success": False, "error": "Could not read that label image."}), 400
+        return jsonify({"success": False, "error": t("Could not read that label image.")}), 400
     finally:
         try:
             os.remove(target_path)
@@ -4798,7 +4981,7 @@ def scan_food_label_ajax(client_id):
         set_nutrition_label_draft(client.id, draft)
         return jsonify({
             "success": True,
-            "message": "No nutrition label found. Enter the macros manually.",
+            "message": t("No nutrition label found. Enter the macros manually."),
             "draft": draft,
             "label_found": False,
             "needs_review": True,
@@ -4809,7 +4992,7 @@ def scan_food_label_ajax(client_id):
     has_any_value = any(parsed[key] is not None for key in ("calories", "protein", "carbs", "fat"))
     return jsonify({
         "success": True,
-        "message": "Label scanned. Review and save the food.",
+        "message": t("Label scanned. Review and save the food."),
         "draft": draft,
         "label_found": True,
         "needs_review": not has_any_value,
@@ -4897,7 +5080,7 @@ def change_client_password(client_id):
         client_id=client_id
     ).first()
     if not user:
-        return redirect(url_for("client_profile", client_id=client_id, tab="info", err="Client user not found."))
+        return redirect(url_for("client_profile", client_id=client_id, tab="me", err="Client user not found."))
 
     current_password = request.form.get("current_password") or ""
     new_username = (request.form.get("username") or "").strip()
@@ -4905,37 +5088,37 @@ def change_client_password(client_id):
     confirm_password = request.form.get("confirm_password") or ""
 
     if not new_username:
-        return redirect(url_for("client_profile", client_id=client_id, tab="info", err="Username is required."))
+        return redirect(url_for("client_profile", client_id=client_id, tab="me", err="Username is required."))
     if len(new_username) > 80:
-        return redirect(url_for("client_profile", client_id=client_id, tab="info", err="Username is too long."))
+        return redirect(url_for("client_profile", client_id=client_id, tab="me", err="Username is too long."))
     if not re.fullmatch(r"[A-Za-z0-9._-]+", new_username):
-        return redirect(url_for("client_profile", client_id=client_id, tab="info", err="Username can only contain letters, numbers, dot, underscore, and hyphen."))
+        return redirect(url_for("client_profile", client_id=client_id, tab="me", err="Username can only contain letters, numbers, dot, underscore, and hyphen."))
 
     changing_username = new_username != user.username
     changing_password = bool(new_password or confirm_password)
     if changing_username or changing_password or user.must_change_password:
         if not current_password:
-            return redirect(url_for("client_profile", client_id=client_id, tab="info", err="Current password is required to update account settings."))
+            return redirect(url_for("client_profile", client_id=client_id, tab="me", err="Current password is required to update account settings."))
         if not check_password_hash(user.password_hash, current_password):
-            return redirect(url_for("client_profile", client_id=client_id, tab="info", err="Current password is incorrect."))
+            return redirect(url_for("client_profile", client_id=client_id, tab="me", err="Current password is incorrect."))
 
     if changing_username:
         existing_user = User.query.filter_by(username=new_username).first()
         if existing_user and existing_user.id != user.id:
-            return redirect(url_for("client_profile", client_id=client_id, tab="info", err="Username is already taken."))
+            return redirect(url_for("client_profile", client_id=client_id, tab="me", err="Username is already taken."))
         user.username = new_username
 
     if changing_password or user.must_change_password:
         if len(new_password) < 6:
-            return redirect(url_for("client_profile", client_id=client_id, tab="info", err="New password must be at least 6 characters."))
+            return redirect(url_for("client_profile", client_id=client_id, tab="me", err="New password must be at least 6 characters."))
         if new_password != confirm_password:
-            return redirect(url_for("client_profile", client_id=client_id, tab="info", err="New password and confirmation do not match."))
+            return redirect(url_for("client_profile", client_id=client_id, tab="me", err="New password and confirmation do not match."))
         user.password_hash = generate_password_hash(new_password)
         user.must_change_password = False
 
     db.session.commit()
 
-    return redirect(url_for("client_profile", client_id=client_id, tab="info", msg="Account settings updated."))
+    return redirect(url_for("client_profile", client_id=client_id, tab="me", msg="Account settings updated."))
 
 
 
@@ -5135,6 +5318,8 @@ def update_appointment_status(client_id, appointment_id):
         return redirect(url_for("client_profile", client_id=client_id, tab="info", err="Invalid appointment status."))
     a.status = status
     db.session.commit()
+    if request.form.get("return_to") == "home":
+        return redirect(url_for("index", msg="Appointment status updated."))
     return redirect(url_for("client_profile", client_id=client_id, tab="info", msg="Appointment status updated."))
 
 
@@ -5159,6 +5344,12 @@ def add_session(client_id):
         return "Forbidden", 403
 
     client = get_or_404(Client, client_id)
+    return_home = is_admin() and request.form.get("return_to") == "home"
+
+    def back(**kwargs):
+        if return_home:
+            return redirect(url_for("index", **kwargs))
+        return redirect(url_for("client_profile", client_id=client.id, tab="info", **kwargs))
 
     sessions_per_week_from_payments, _status = get_current_plan(client.id)
     sessions_per_week = (
@@ -5170,19 +5361,9 @@ def add_session(client_id):
     session_date_raw = (request.form.get("session_date") or "").strip()
     session_day = parse_iso_date(session_date_raw) if session_date_raw else local_today()
     if not session_day:
-        return redirect(url_for(
-            "client_profile",
-            client_id=client.id,
-            tab="info",
-            err="Invalid session date."
-        ))
+        return back(err="Invalid session date.")
     if session_day > local_today():
-        return redirect(url_for(
-            "client_profile",
-            client_id=client.id,
-            tab="info",
-            err="Session date cannot be in the future."
-        ))
+        return back(err="Session date cannot be in the future.")
 
     target_week_start = week_start(session_day)
     used_this_week = (
@@ -5198,12 +5379,7 @@ def add_session(client_id):
     remaining = max(allowed - used_this_week, 0)
 
     if remaining <= 0:
-        return redirect(url_for(
-            "client_profile",
-            client_id=client.id,
-            tab="info",
-            err=f"Weekly limit reached for week of {target_week_start.strftime('%d/%m/%Y')} ({used_this_week}/{allowed})."
-        ))
+        return back(err=f"Weekly limit reached for week of {target_week_start.strftime('%d/%m/%Y')} ({used_this_week}/{allowed}).")
 
     note = (request.form.get("note") or "").strip()
     session_dt = datetime(session_day.year, session_day.month, session_day.day, 12, 0, 0)
@@ -5211,14 +5387,9 @@ def add_session(client_id):
     db.session.add(s)
     db.session.commit()
 
-    return redirect(
-        url_for(
-            "client_profile",
-            client_id=client.id,
-            tab="info",
-            msg=f"Session logged for {session_day.strftime('%d/%m/%Y')}"
-        )
-    )
+    if return_home:
+        return back(msg=t("Session logged for {name}.", name=client.name))
+    return back(msg=f"Session logged for {session_day.strftime('%d/%m/%Y')}")
 
 
 @app.route("/client/<int:client_id>/sessions/delete/<int:session_id>", methods=["POST"], endpoint="delete_session")
@@ -5290,7 +5461,7 @@ def add_payment(client_id):
 
     client = get_or_404(Client, client_id)
 
-    start = parse_ddmmyyyy(request.form.get("start_date"))
+    start = parse_ddmmyyyy(request.form.get("start_date")) or parse_iso_date(request.form.get("start_date"))
     if not start:
         return redirect(url_for("client_profile", client_id=client.id, tab="payments", err="Invalid start date. Use DD/MM/YYYY."))
 
@@ -5383,7 +5554,7 @@ def adjust_current_payment_due(client_id):
 
     new_due_date = None
     if due_date_raw:
-        new_due_date = parse_ddmmyyyy(due_date_raw)
+        new_due_date = parse_ddmmyyyy(due_date_raw) or parse_iso_date(due_date_raw)
         if not new_due_date:
             return redirect(url_for("client_profile", client_id=client.id, tab="payments", err="Invalid due date. Use DD/MM/YYYY."))
 
@@ -5433,9 +5604,9 @@ def push_public_key():
 def push_subscribe():
     user = current_user()
     if not user or user.role != "client" or not user.client_id:
-        return jsonify({"ok": False, "error": "Only client accounts can enable payment reminders."}), 403
+        return jsonify({"ok": False, "error": t("Only client accounts can enable payment reminders.")}), 403
     if not push_notifications_configured():
-        return jsonify({"ok": False, "error": "Push notifications are not configured yet."}), 400
+        return jsonify({"ok": False, "error": t("Push notifications are not configured yet.")}), 400
 
     data = request.get_json(silent=True) or {}
     endpoint = (data.get("endpoint") or "").strip()
@@ -5443,7 +5614,7 @@ def push_subscribe():
     p256dh = (keys.get("p256dh") or "").strip()
     auth = (keys.get("auth") or "").strip()
     if not endpoint or not p256dh or not auth:
-        return jsonify({"ok": False, "error": "Invalid push subscription."}), 400
+        return jsonify({"ok": False, "error": t("Invalid push subscription.")}), 400
 
     subscription = PushSubscription.query.filter_by(endpoint=endpoint).first()
     if not subscription:
@@ -5467,7 +5638,7 @@ def push_subscribe():
 def push_unsubscribe():
     user = current_user()
     if not user:
-        return jsonify({"ok": False, "error": "Login required."}), 403
+        return jsonify({"ok": False, "error": t("Login required.")}), 403
 
     data = request.get_json(silent=True) or {}
     endpoint = (data.get("endpoint") or "").strip()

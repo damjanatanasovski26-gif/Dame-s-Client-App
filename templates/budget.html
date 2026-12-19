@@ -1,221 +1,159 @@
 {% extends "base.html" %}
-{% from "components.html" import ds_card, ds_button, ds_input, ds_badge, ds_icon, ds_alert %}
-{% set title = "Weekly Budget" %}
-{% set page_class = "ds-budget-page" %}
+{% from "ui.html" import icon, button, pill, top, flash, csrf %}
+{% set title = t("Money") if is_admin else t("Weekly budget") %}
 
 {% block content %}
-<div class="ds-dash-hero">
-  <div>
-    <span class="ds-badge ds-badge--accent">Personal Budget</span>
-    <h1 class="ds-dash-title">Weekly Budget</h1>
-    <p class="ds-field__hint" style="font-size:var(--ds-text-base);">Split your weekly budget across 7 days, log what you spend, and watch leftover money stack up.</p>
-  </div>
-  <div class="ds-dash-hero-actions">
-    {{ ds_button(("Dashboard" if is_admin else "Back to Profile"), href=back_url, variant="secondary", icon="home", attrs='data-ds-nav') }}
-  </div>
-</div>
+{% if is_admin %}
+  {{ top(t("Money"), eyebrow=month_name(today.month) ~ " " ~ today.year) }}
+{% else %}
+  {{ top(t("Weekly budget"), back_href=back_url) }}
+{% endif %}
 
-{% if err %}{{ ds_alert(err, variant="danger") }}{% endif %}
-{% if msg %}{{ ds_alert(msg, variant="success") }}{% endif %}
+{{ flash(msg, err) }}
 
-<div class="ds-stat-row budget-stat-row">
-  <div class="ds-card ds-stat-tile">
-    <span class="ds-card__eyebrow">Weekly Budget</span>
-    <b class="ds-stat-number">{{ view.weekly_budget|mkd }}</b>
-  </div>
-  <div class="ds-card ds-stat-tile">
-    <span class="ds-card__eyebrow">Spent This Week</span>
-    <b id="statSpentThisWeek" class="ds-stat-number{{ ' budget-value--danger' if view.week_over else '' }}">{{ view.total_spent|mkd }}</b>
-  </div>
-  <div class="ds-card ds-stat-tile">
-    <span class="ds-card__eyebrow">Weekly Remaining</span>
-    <b id="statWeeklyRemaining" class="ds-stat-number{{ ' budget-value--danger' if view.weekly_remaining < 0 else ' budget-value--success' }}">{{ view.weekly_remaining|mkd }}</b>
-  </div>
-  <div class="ds-card ds-stat-tile budget-savings-tile">
-    <span class="ds-card__eyebrow">All-Time Savings</span>
-    <b id="statAllTimeSavings" class="ds-stat-number{{ ' budget-value--danger' if all_time_savings < 0 else ' budget-value--success' }}">{{ all_time_savings|mkd }}</b>
-  </div>
-</div>
-
-<div id="weekOverAlert" class="ds-alert ds-alert--danger"{{ '' if view.week_over else ' hidden' }}>
-  <span class="ds-alert__icon">{{ ds_icon("close", 18) }}</span>
-  <span class="ds-alert__text">Over the weekly budget by <span data-week-over-amount>{{ view.over_amount|mkd }}</span> MKD.</span>
-</div>
-
-{% call ds_card(eyebrow="Week", title=view.week_start.strftime('%b %d') ~ " – " ~ view.week_end.strftime('%b %d, %Y')) %}
-  <div class="budget-week-nav">
-    {{ ds_button("Prev", href=url_for('budget_tracker', week=prev_week), variant="secondary", size="sm", icon="chevron-left", attrs='data-ds-nav') }}
-    {% if not is_current_week %}
-      {{ ds_button("This Week", href=url_for('budget_tracker', week=this_week), variant="secondary", size="sm", attrs='data-ds-nav') }}
-    {% endif %}
-    {{ ds_button("Next", href=url_for('budget_tracker', week=next_week), variant="secondary", size="sm", attrs='data-ds-nav') }}
-  </div>
-
-  <form action="{{ url_for('set_weekly_budget') }}" method="POST" class="budget-weekly-form">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="week_start" value="{{ view.week_start.isoformat() }}">
-    <div class="ds-field budget-weekly-form__field">
-      <label class="ds-field__label" for="weeklyBudgetInput">Weekly budget (MKD)</label>
-      <input id="weeklyBudgetInput" class="ds-input" type="number" name="weekly_budget" min="0" step="1"
-             value="{{ view.weekly_budget if view.weekly_budget else '' }}" placeholder="e.g. 3500">
+{% if is_admin %}
+  <div class="ui-stats">
+    <div class="ui-stat">
+      <span class="ui-label">{{ t("{month} income", month=month_name(today.month)) }}</span>
+      <span class="ui-stat__value">{{ month_income|mkd }}</span>
+      <span class="ui-stat__sub">{{ t("MKD from 1 payment") if month_payment_count == 1 else t("MKD from {n} payments", n=month_payment_count) }}</span>
     </div>
-    {{ ds_button("Save", type="submit") }}
+    <div class="ui-stat">
+      <span class="ui-label">{{ t("Due in 30 days") }}</span>
+      <span class="ui-stat__value">{{ coming_due|length }}</span>
+      <span class="ui-stat__sub">{{ t("clients") }}</span>
+    </div>
+  </div>
+
+  <section class="ui-card" aria-labelledby="dueTitle">
+    <span class="ui-label" id="dueTitle">{{ t("Coming due") }}</span>
+    {% if coming_due %}
+      <div class="ui-rows">
+        {% for row in coming_due %}
+          {% set dl = row.status.days_left %}
+          <a class="ui-row" href="{{ url_for('client_profile', client_id=row.client.id, tab='payments') }}" data-ds-nav>
+            <span class="ui-row__main">
+              <span class="ui-row__title">{{ row.client.name }}</span>
+              <span class="ui-row__sub">{{ short_date(row.status.paid_until) }} · {{ row.status.amount_paid|mkd }} MKD</span>
+            </span>
+            {{ pill(due_label(dl), "bad" if dl < 0 else ("warn" if dl <= 7 else "plain")) }}
+          </a>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="ui-empty">{{ icon("check") }}<span>{{ t("Nobody is due in the next 30 days.") }}</span></div>
+    {% endif %}
+  </section>
+
+  <h2 class="ui-subhead">{{ t("Personal budget") }}</h2>
+{% endif %}
+
+<section class="ui-card" aria-labelledby="weekTitle">
+  <div class="ui-weeknav">
+    <a class="ui-iconbtn" href="{{ url_for('budget_tracker', week=prev_week) }}" data-ds-nav aria-label="{{ t('Previous week') }}">{{ icon("back") }}</a>
+    <div class="ui-daynav__label">
+      <b id="weekTitle">{{ short_date(view.week_start) }} – {{ short_date(view.week_end) }}</b>
+      {% if is_current_week %}<span>{{ t("This week") }}</span>{% else %}<a class="ui-card__link" href="{{ url_for('budget_tracker', week=this_week) }}" data-ds-nav>{{ t("Back to this week") }}</a>{% endif %}
+    </div>
+    <a class="ui-iconbtn" href="{{ url_for('budget_tracker', week=next_week) }}" data-ds-nav aria-label="{{ t('Next week') }}">{{ icon("chevron") }}</a>
+  </div>
+
+  <div class="ui-budget-sum">
+    <div><span class="ui-label">{{ t("Budget") }}</span><b class="num">{{ view.weekly_budget|mkd }}</b></div>
+    <div><span class="ui-label">{{ t("Spent") }}</span><b class="num" id="statSpent">{{ view.total_spent|mkd }}</b></div>
+    <div><span class="ui-label">{{ t("Left") }}</span><b class="num{{ ' is-bad' if view.weekly_remaining < 0 }}" id="statLeft">{{ view.weekly_remaining|mkd }}</b></div>
+  </div>
+
+  <form class="ui-row" action="{{ url_for('set_weekly_budget') }}" method="POST" style="padding:0;gap:10px">
+    {{ csrf() }}
+    <input type="hidden" name="week_start" value="{{ view.week_start.isoformat() }}">
+    <div class="ui-field" style="flex:1">
+      <label class="ui-field__label" for="weeklyBudgetInput">{{ t("Weekly budget (MKD)") }}</label>
+      <input id="weeklyBudgetInput" class="ui-input" type="number" name="weekly_budget" min="0" step="1" inputmode="numeric"
+             value="{{ view.weekly_budget if view.weekly_budget else '' }}" placeholder="3500">
+    </div>
+    {{ button(t("Save"), type="submit", variant="secondary", attrs='style="align-self:flex-end"') }}
   </form>
-  {% if view.has_budget %}
-    <p class="ds-field__hint budget-daily-hint">&asymp; {{ view.daily_budget|mkd }} MKD / day</p>
-  {% else %}
-    <p class="ds-field__hint budget-daily-hint">Set a weekly budget to start tracking daily allotments.</p>
-  {% endif %}
-{% endcall %}
+  <p class="ui-field__hint">{% if view.has_budget %}{{ t("About {n} MKD per day.", n=view.daily_budget|mkd) }}{% else %}{{ t("Set a weekly budget to see what you can spend each day.") }}{% endif %}</p>
+</section>
 
-{% call ds_card(eyebrow="Daily Breakdown", title="This Week") %}
-  <div class="budget-grid">
+<div id="weekOverAlert" class="ui-toast ui-toast--bad"{{ '' if view.week_over else ' hidden' }}>
+  {{ icon("alert", 18) }}<span>{{ t("Over the weekly budget by") }} <b data-week-over-amount>{{ view.over_amount|mkd }}</b> MKD.</span>
+</div>
+
+<section class="ui-card" aria-label="{{ t('Days') }}">
+  <div class="ui-rows">
     {% for d in view.days %}
-      <div class="budget-day-card tone-{{ d.tone }}{{ ' is-today' if d.is_today else '' }}" data-budget-day="{{ d.date.isoformat() }}">
-        <div class="budget-day-card__head">
-          <div>
-            <span class="budget-day-card__name">{{ d.name[:3] }}</span>
-            <span class="budget-day-card__date">{{ d.date.strftime('%b %d') }}</span>
-          </div>
-          {% if d.is_today %}{{ ds_badge("Today", variant="accent") }}{% endif %}
+      <div class="ui-row ui-bday tone-{{ d.tone }}{{ ' is-today' if d.is_today }}" data-budget-day="{{ d.date.isoformat() }}">
+        <div class="ui-row__main">
+          <span class="ui-row__title">{{ t(d.name)[:3] if lang == 'en' else t(d.name) }} {{ d.date.day }}{% if d.is_today %} {{ pill(t("Today"), "plain") }}{% endif %}</span>
+          <span class="ui-row__sub" data-budget-note>
+            {%- if d.logged and view.has_budget -%}
+              {{ t("{n} over", n=(d.leftover|abs)|mkd) if d.over else t("{n} left", n=d.leftover|mkd) }}
+            {%- elif view.has_budget -%}{{ t("{n} to spend", n=view.daily_budget|mkd) }}{%- endif -%}
+          </span>
+          <div class="ui-bar{{ ' ui-bar--over' if d.over }}" data-budget-track{{ '' if view.has_budget else ' hidden' }}><i data-budget-progress style="width:{{ d.pct }}%"></i></div>
         </div>
-
-        <div class="ds-progress-track budget-progress-track" data-budget-track{{ '' if view.has_budget else ' hidden' }}>
-          <span class="tone-{{ d.tone }}" data-budget-progress style="width:{{ d.pct }}%;"></span>
-        </div>
-
-        <div class="budget-day-card__amounts">
-          <div>
-            <span class="budget-amount-label">Spent</span>
-            <b data-budget-spent>{{ d.spent|mkd if d.logged else "—" }}</b>
-          </div>
-          <div>
-            <span class="budget-amount-label" data-budget-amount-label>{{ 'Over by' if d.over else 'Left' }}</span>
-            <b data-budget-leftover class="{{ 'budget-value--danger' if d.leftover < 0 else 'budget-value--success' }}">{{ (d.leftover|abs)|mkd if view.has_budget and d.logged else "—" }}</b>
-          </div>
-        </div>
-
-        <div class="budget-warning" data-budget-warning{{ '' if d.over else ' hidden' }}>{{ ds_icon("alert-triangle", 14) }} <span>Over daily budget</span></div>
-
-        <form action="{{ url_for('log_budget_day') }}" method="POST" class="budget-day-card__form" data-budget-scoped="log">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <input type="hidden" name="day" value="{{ d.date.isoformat() }}">
-          <input class="ds-input" type="number" name="spent" min="0" step="1" placeholder="0"
-                 value="{{ d.spent if d.logged else '' }}" aria-label="Spent on {{ d.name }}" data-budget-input>
-          {{ ds_button("Log", type="submit", size="sm") }}
+        <form class="ui-bday__form" action="{{ url_for('log_budget_day') }}" method="POST" data-budget-scoped="log">
+          {{ csrf() }}<input type="hidden" name="day" value="{{ d.date.isoformat() }}">
+          <input class="ui-input" type="number" name="spent" min="0" step="1" inputmode="numeric" placeholder="0"
+                 value="{{ d.spent if d.logged else '' }}" aria-label="{{ t('Spent on {day}', day=t(d.name)) }}" data-budget-input>
+          <button type="submit" class="ui-btn ui-btn--secondary ui-btn--sm" aria-label="{{ t('Save') }}">{{ icon("check") }}</button>
         </form>
-        <form action="{{ url_for('clear_budget_day') }}" method="POST" class="budget-day-card__clear" data-budget-scoped="clear"
-              data-ds-confirm="Clear spending logged for {{ d.name }}, {{ d.date.strftime('%b %d') }}?"{{ '' if d.logged else ' hidden' }}>
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <input type="hidden" name="day" value="{{ d.date.isoformat() }}">
-          {{ ds_button("Clear", type="submit", variant="secondary", size="sm") }}
+        <form class="ui-bday__clear" action="{{ url_for('clear_budget_day') }}" method="POST" data-budget-scoped="clear"
+              data-ds-confirm="{{ t('Clear what you logged for {day}?', day=t(d.name)) }}"{{ '' if d.logged else ' hidden' }}>
+          {{ csrf() }}<input type="hidden" name="day" value="{{ d.date.isoformat() }}">
+          <button type="submit" class="ui-meal__del" aria-label="{{ t('Clear') }}">{{ icon("close", 16) }}</button>
         </form>
       </div>
     {% endfor %}
   </div>
-{% endcall %}
+</section>
+
+<div class="ui-stat">
+  <span class="ui-label">{{ t("Saved overall") }}</span>
+  <span class="ui-stat__value{{ ' is-bad' if all_time_savings < 0 }}" id="statSavings">{{ all_time_savings|mkd }}<small> MKD</small></span>
+  <span class="ui-stat__sub">{{ t("Unspent daily budget across every week you logged.") }}</span>
+</div>
 
 <script>
 (function () {
   if (window.__budgetScopedBound) return;
   window.__budgetScopedBound = true;
+  const T = {{ {"over": t("{n} over"), "left": t("{n} left")}|tojson }};
+  const fmt = function (n) { return Math.round(n).toLocaleString("en-US"); };
 
-  function fmtMkd(n) {
-    return Math.round(n).toLocaleString("en-US");
-  }
-
-  function setToneClass(el, prefix, tone) {
-    el.className = el.className.replace(new RegExp("\\b" + prefix + "-\\S+", "g"), "").trim();
-    el.classList.add(prefix + "-" + tone);
-  }
-
-  function applyBudgetUpdate(card, data) {
-    const day = data.day;
-    const week = data.week;
-
-    setToneClass(card, "tone", day.tone);
-
-    const track = card.querySelector("[data-budget-track]");
-    const bar = card.querySelector("[data-budget-progress]");
-    if (track) track.hidden = !day.has_budget;
-    if (bar) {
-      bar.style.width = day.pct + "%";
-      setToneClass(bar, "tone", day.tone);
-    }
-
-    const spentEl = card.querySelector("[data-budget-spent]");
-    if (spentEl) spentEl.textContent = day.logged ? fmtMkd(day.spent) : "—";
-
-    const labelEl = card.querySelector("[data-budget-amount-label]");
-    if (labelEl) labelEl.textContent = day.over ? "Over by" : "Left";
-
-    const leftoverEl = card.querySelector("[data-budget-leftover]");
-    if (leftoverEl) {
-      leftoverEl.textContent = (day.has_budget && day.logged) ? fmtMkd(Math.abs(day.leftover)) : "—";
-      leftoverEl.classList.toggle("budget-value--danger", day.leftover < 0);
-      leftoverEl.classList.toggle("budget-value--success", day.leftover >= 0);
-    }
-
-    const warnEl = card.querySelector("[data-budget-warning]");
-    if (warnEl) warnEl.hidden = !day.over;
-
-    const input = card.querySelector("[data-budget-input]");
+  function apply(row, data) {
+    const day = data.day, week = data.week;
+    row.className = row.className.replace(/\btone-\S+/g, "").trim() + " tone-" + day.tone;
+    const track = row.querySelector("[data-budget-track]");
+    if (track) { track.hidden = !day.has_budget; track.classList.toggle("ui-bar--over", day.over); }
+    const bar = row.querySelector("[data-budget-progress]");
+    if (bar) bar.style.width = day.pct + "%";
+    const note = row.querySelector("[data-budget-note]");
+    if (note && day.has_budget && day.logged) note.textContent = (day.over ? T.over : T.left).replace("{n}", fmt(Math.abs(day.leftover)));
+    const input = row.querySelector("[data-budget-input]");
     if (input) input.value = day.logged ? day.spent : "";
-
-    const clearForm = card.querySelector(".budget-day-card__clear");
-    if (clearForm) clearForm.hidden = !day.logged;
-
-    card.classList.remove("just-saved");
-    void card.offsetWidth;
-    card.classList.add("just-saved");
-
-    const spentStat = document.getElementById("statSpentThisWeek");
-    if (spentStat) {
-      spentStat.textContent = fmtMkd(week.total_spent);
-      spentStat.classList.toggle("budget-value--danger", week.week_over);
-    }
-    const remainingStat = document.getElementById("statWeeklyRemaining");
-    if (remainingStat) {
-      remainingStat.textContent = fmtMkd(week.weekly_remaining);
-      remainingStat.classList.toggle("budget-value--danger", week.weekly_remaining < 0);
-      remainingStat.classList.toggle("budget-value--success", week.weekly_remaining >= 0);
-    }
-    const savingsStat = document.getElementById("statAllTimeSavings");
-    if (savingsStat) {
-      savingsStat.textContent = fmtMkd(data.all_time_savings);
-      savingsStat.classList.toggle("budget-value--danger", data.all_time_savings < 0);
-      savingsStat.classList.toggle("budget-value--success", data.all_time_savings >= 0);
-    }
-
+    const clear = row.querySelector(".ui-bday__clear");
+    if (clear) clear.hidden = !day.logged;
+    const spent = document.getElementById("statSpent");
+    if (spent) spent.textContent = fmt(week.total_spent);
+    const left = document.getElementById("statLeft");
+    if (left) { left.textContent = fmt(week.weekly_remaining); left.classList.toggle("is-bad", week.weekly_remaining < 0); }
+    const savings = document.getElementById("statSavings");
+    if (savings) { savings.firstChild.textContent = fmt(data.all_time_savings); savings.classList.toggle("is-bad", data.all_time_savings < 0); }
     const banner = document.getElementById("weekOverAlert");
-    if (banner) {
-      banner.hidden = !week.week_over;
-      const amountEl = banner.querySelector("[data-week-over-amount]");
-      if (amountEl) amountEl.textContent = fmtMkd(week.over_amount);
-    }
+    if (banner) { banner.hidden = !week.week_over; banner.querySelector("[data-week-over-amount]").textContent = fmt(week.over_amount); }
+    row.classList.remove("just-saved"); void row.offsetWidth; row.classList.add("just-saved");
   }
 
-  function submitBudgetForm(form) {
-    const card = form.closest(".budget-day-card");
-    if (!card) return;
-    card.classList.add("is-saving");
-    fetch(form.getAttribute("action"), {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "X-Budget-Ajax": "1" },
-      body: new FormData(form),
-    })
+  function submit(form) {
+    const row = form.closest("[data-budget-day]");
+    if (!row) return;
+    fetch(form.getAttribute("action"), { method: "POST", credentials: "same-origin", headers: { "X-Budget-Ajax": "1" }, body: new FormData(form) })
       .then(function (resp) { return resp.json().then(function (data) { return { ok: resp.ok, data: data }; }); })
-      .then(function (result) {
-        if (!result.ok || !result.data.ok) throw new Error((result.data && result.data.error) || "Request failed");
-        applyBudgetUpdate(card, result.data);
-      })
-      .catch(function () {
-        window.location.reload();
-      })
-      .finally(function () {
-        card.classList.remove("is-saving");
-      });
+      .then(function (r) { if (!r.ok || !r.data.ok) throw new Error(); apply(row, r.data); })
+      .catch(function () { window.location.reload(); });
   }
 
   document.addEventListener("submit", function (event) {
@@ -224,11 +162,9 @@
     const kind = form.getAttribute("data-budget-scoped");
     if (!kind) return;
     event.preventDefault();
-    if (kind === "clear" && window.dsShowConfirm) {
-      dsShowConfirm(form.getAttribute("data-ds-confirm"), function () { submitBudgetForm(form); });
-    } else {
-      submitBudgetForm(form);
-    }
+    event.stopPropagation();
+    if (kind === "clear" && window.dsShowConfirm) dsShowConfirm(form.getAttribute("data-ds-confirm"), function () { submit(form); });
+    else submit(form);
   }, true);
 })();
 </script>

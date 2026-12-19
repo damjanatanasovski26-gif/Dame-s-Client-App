@@ -1,0 +1,129 @@
+{% from "ui.html" import icon, button, ring, kcal_ring, pill %}
+{% from "client_parts.html" import section_link, appointment_row %}
+{% set coach_requests = upcoming_appointments|selectattr("status", "equalto", "requested")|selectattr("created_by_role", "equalto", "admin")|list if not is_admin else [] %}
+{% set other_appointments = upcoming_appointments|reject("in", coach_requests)|list %}
+
+{% if coach_requests %}
+  <section class="ui-card ui-card--tint" aria-labelledby="coachReqTitle">
+    <span class="ui-label" id="coachReqTitle">{{ t("Your coach booked a session") }}</span>
+    <div class="ui-rows">
+      {% for a in coach_requests %}{{ appointment_row(a, client, is_admin, return_to="overview") }}{% endfor %}
+    </div>
+  </section>
+{% endif %}
+
+<section class="ui-hero" aria-label="{{ t('This week') }}">
+  <div class="ui-hero__top">
+    {{ ring(((used_this_week / allowed * 100) if allowed else 0), used_this_week ~ "/" ~ allowed if allowed else "–", size=86) }}
+    <div class="ui-hero__meta">
+      <span class="ui-label">{{ t("This week") }}</span>
+      {% if allowed %}
+        <span class="ui-hero__big">{{ t("{used} of {allowed} sessions", used=used_this_week, allowed=allowed) }}</span>
+        <span class="ui-hero__sub">
+          {{ t("{n} left", n=remaining) }} · {{ t("resets Monday") }}{% if bonus %} · {{ t("+{n} carried over", n=bonus) }}{% endif %}
+        </span>
+      {% else %}
+        <span class="ui-hero__big">{{ t("No weekly plan yet") }}</span>
+        <span class="ui-hero__sub">{{ t("Sessions per week come from the latest payment.") if is_admin else t("Your coach sets this up.") }}</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="ui-hero__grid">
+    <div class="ui-hero__cell">
+      <span>{{ t("Weight") }}</span>
+      <b class="num">{% if weight_latest %}{{ "%.1f"|format(weight_latest.weight) }} kg{% else %}–{% endif %}</b>
+      <span>
+        {%- if weight_change is not none -%}
+          {{ ("+" if weight_change > 0 else ("−" if weight_change < 0 else "±")) ~ "%.1f"|format(weight_change|abs) }} kg {{ t("overall") }}
+        {%- elif weight_latest -%}{{ t("First entry") }}{%- else -%}{{ t("No entries yet") }}{%- endif -%}
+      </span>
+    </div>
+    {% if is_admin %}
+      <div class="ui-hero__cell">
+        <span>{{ t("Paid until") }}</span>
+        <b class="num">{% if current_status %}{{ short_date(current_status.paid_until) }}{% else %}–{% endif %}</b>
+        <span>{% if current_status %}{{ due_label(current_status.days_left) if current_status.days_left <= 7 else t("{n} days left", n=current_status.days_left) }}{% else %}{{ t("No payment yet") }}{% endif %}</span>
+      </div>
+    {% else %}
+      <div class="ui-hero__cell">
+        <span>{{ t("Last 30 days") }}</span>
+        <b class="num">{{ adherence_30d }}%</b>
+        <span>{{ t("of planned sessions") }}</span>
+      </div>
+    {% endif %}
+  </div>
+</section>
+
+<div class="ui-quick" role="group" aria-label="{{ t('Quick add') }}">
+  {% if is_admin %}
+    {{ button(t("Session"), icon_name="plus", attrs='data-ds-modal-open="logSessionSheet"', disabled=(allowed and remaining <= 0)) }}
+    {{ button(t("Weight"), variant="secondary", attrs='data-ds-modal-open="addWeightSheet"') }}
+    {{ button(t("Payment"), variant="secondary", attrs='data-ds-modal-open="addPaymentSheet"') }}
+    {{ button(t("Appointment"), variant="secondary", attrs='data-ds-modal-open="addAppointmentSheet"') }}
+    {{ button(t("Note"), variant="secondary", attrs='data-ds-modal-open="addNoteSheet"') }}
+  {% else %}
+    {{ button(t("Weight"), icon_name="plus", attrs='data-ds-modal-open="addWeightSheet"') }}
+    {{ button(t("Food"), variant="secondary", icon_name="plus", href=url_for('client_profile', client_id=client.id, tab='nutrition'), nav=True) }}
+    {{ button(t("Request appointment"), variant="secondary", attrs='data-ds-modal-open="addAppointmentSheet"') }}
+  {% endif %}
+</div>
+
+{% if not is_admin and (days_since_weight is none or days_since_weight > 0) %}
+  <section class="ui-card ui-card--tint ui-nudge">
+    <div class="ui-row__main">
+      <span class="ui-row__title">{{ t("Log today's weight") }}</span>
+      <span class="ui-row__sub">
+        {%- if weight_latest -%}
+          {{ t("Last entry {kg} kg, {n} days ago", kg="%.1f"|format(weight_latest.weight), n=days_since_weight) if days_since_weight != 1 else t("Last entry {kg} kg, yesterday", kg="%.1f"|format(weight_latest.weight)) }}
+        {%- else -%}{{ t("Your first entry starts your progress chart.") }}{%- endif -%}
+      </span>
+    </div>
+    {{ button(t("Log"), size="sm", attrs='data-ds-modal-open="addWeightSheet"') }}
+  </section>
+{% endif %}
+
+{% if not is_admin %}
+  {% set ns = nutrition_summary %}
+  <a class="ui-card" href="{{ url_for('client_profile', client_id=client.id, tab='nutrition') }}" data-ds-nav aria-label="{{ t('Open food log') }}">
+    <div class="ui-card__head">
+      <span class="ui-label">{{ t("Today's food") }}</span>
+      <span class="ui-card__link">{{ t("Open") }} ›</span>
+    </div>
+    <div class="ui-kcal">
+      {{ kcal_ring(ns.totals, ns.goal, t("of {n}", n="{:,}".format(ns.goal|int)) if ns.goal else "kcal", size=100) }}
+      <div class="ui-macros">
+        {% for key, label, goal in (("protein", t("Protein"), ns.protein_goal), ("carbs", t("Carbs"), ns.carbs_goal), ("fat", t("Fat"), ns.fat_goal)) %}
+          {% set val = ns.totals[key]|round|int %}
+          <div class="ui-macro" data-macro="{{ key }}">
+            <div class="ui-macro__head"><span>{{ label }}</span><span>{{ val }}{% if goal %} / {{ goal|round|int }}{% endif %} g</span></div>
+            <div class="ui-bar ui-bar--{{ key }}{{ ' ui-bar--over' if goal and val > goal }}"><i style="width:{{ [((val / goal * 100) if goal else 0), 100]|min }}%"></i></div>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </a>
+{% endif %}
+
+{% if other_appointments %}
+  <section class="ui-card" aria-labelledby="upcomingTitle">
+    <span class="ui-label" id="upcomingTitle">{{ t("Upcoming") }}</span>
+    <div class="ui-rows">
+      {% for a in other_appointments[:3] %}{{ appointment_row(a, client, is_admin, return_to="overview") }}{% endfor %}
+    </div>
+  </section>
+{% endif %}
+
+<nav class="ui-sections" aria-label="{{ t('Sections') }}">
+  {{ section_link(url_for('client_profile', client_id=client.id, tab='info'), "calendar", t("Sessions and goals"),
+       t("{n} sessions logged", n=total_sessions) ~ (" · " ~ t("{n} active goals", n=active_goals|length) if active_goals else "")) }}
+  {% if is_admin %}
+    {{ section_link(url_for('client_profile', client_id=client.id, tab='stats'), "trend", t("Progress"),
+         (t("{n} weigh-ins", n=weight_measurements|length) ~ " · " ~ t("{n} photos", n=photos|length)) if weight_measurements or photos else t("No entries yet")) }}
+    {{ section_link(url_for('client_profile', client_id=client.id, tab='nutrition'), "food", t("Nutrition"),
+         t("{kcal} of {goal} kcal today", kcal="{:,}".format(nutrition_summary.totals.calories|round|int), goal="{:,}".format(nutrition_summary.goal|int)) if nutrition_summary.goal else t("{kcal} kcal today", kcal="{:,}".format(nutrition_summary.totals.calories|round|int))) }}
+    {{ section_link(url_for('client_profile', client_id=client.id, tab='strength'), "strength", t("Strength"),
+         t("{n} exercises · {w} workouts", n=strength_summary.exercises|length, w=strength_summary.workout_count) if strength_summary.exercises else t("Import a Lyfta or Hevy export")) }}
+    {{ section_link(url_for('client_profile', client_id=client.id, tab='payments'), "money", t("Payments"),
+         (current_status.amount_paid|mkd ~ " MKD · " ~ t("{n} per week", n=current_status.sessions_per_week)) if current_status else t("No payment yet")) }}
+  {% endif %}
+</nav>
