@@ -648,18 +648,37 @@ body.ui #dsPageRoot > .ui-chat-layout { flex: 1; min-height: 0; }
 .ui-bubble__text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ui-bubble__time { font-size: 10.5px; opacity: .65; margin-left: auto; font-variant-numeric: tabular-nums; }
 
-.ui-composer { display: flex; align-items: flex-end; gap: 8px; padding: 10px; border-top: 1px solid var(--line); background: var(--paper); }
+.ui-composer { padding: 10px 12px; border-top: 1px solid var(--line); background: var(--paper); }
+.ui-composer__field {
+  display: flex; align-items: flex-end; gap: 4px;
+  border: 1px solid var(--line-strong); border-radius: 24px; background: var(--sand);
+  padding: 3px 6px 3px 16px; transition: border-color 140ms ease, background-color 140ms ease;
+}
+.ui-composer__field:focus-within { border-color: var(--olive); background: var(--paper); }
+/* The rounded field shows focus; no extra square outline around the text. */
+body.ui .ui-composer textarea:focus, body.ui .ui-composer textarea:focus-visible { outline: none; box-shadow: none; }
 .ui-composer textarea {
-  flex: 1; resize: none; max-height: 132px; min-height: 44px;
-  border: 1px solid var(--line-strong); border-radius: 22px; padding: 11px 16px;
-  font: inherit; font-size: 16px; line-height: 1.35; background: var(--sand); color: var(--ink);
+  flex: 1; min-width: 0; resize: none; border: 0; outline: none; background: transparent;
+  font: inherit; font-size: 16px; line-height: 22px; color: var(--ink);
+  padding: 9px 0; height: 40px; max-height: 132px; overflow-y: hidden;
+  scrollbar-width: thin;
 }
-.ui-composer textarea:focus { outline: none; border-color: var(--olive); background: var(--paper); }
 .ui-composer__send {
-  width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%;
-  background: var(--olive); color: var(--olive-ink); display: grid; place-items: center; cursor: pointer;
+  flex: none; border: 0; background: transparent; cursor: pointer;
+  font: inherit; font-size: 15px; font-weight: 800; color: var(--olive);
+  padding: 9px 10px; border-radius: 16px;
+  /* Like Instagram: appears once there is something to send. */
+  opacity: 0; transform: translateX(6px); pointer-events: none;
+  transition: opacity 140ms ease, transform 140ms ease;
 }
-.ui-composer__send:active { transform: scale(.95); }
+.ui-composer.has-text .ui-composer__send { opacity: 1; transform: none; pointer-events: auto; }
+.ui-composer__send:active { opacity: .6; }
+
+/* Slim, quiet scrollbars inside the chat */
+.ui-thread__msgs, .ui-inbox__list { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.ui-thread__msgs::-webkit-scrollbar, .ui-inbox__list::-webkit-scrollbar, .ui-composer textarea::-webkit-scrollbar { width: 6px; }
+.ui-thread__msgs::-webkit-scrollbar-thumb, .ui-inbox__list::-webkit-scrollbar-thumb, .ui-composer textarea::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 3px; }
+.ui-thread__msgs::-webkit-scrollbar-button, .ui-inbox__list::-webkit-scrollbar-button, .ui-composer textarea::-webkit-scrollbar-button { display: none; }
 
 /* Phone: one pane at a time. Desktop: inbox sidebar + conversation. */
 body.ui-chat-page.has-thread .ui-inbox { display: none; }

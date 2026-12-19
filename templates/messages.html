@@ -87,11 +87,11 @@
 
       <form class="ui-composer" id="composer" method="POST" action="{{ url_for('send_message', client_id=client.id) }}" data-no-ajax>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <label class="ui-hidden" for="composerInput">{{ t("Message") }}</label>
-        <textarea id="composerInput" name="body" rows="1" maxlength="2000" placeholder="{{ t('Message…') }}" required></textarea>
-        <button type="submit" class="ui-composer__send" aria-label="{{ t('Send') }}">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-        </button>
+        <div class="ui-composer__field">
+          <label class="ui-hidden" for="composerInput">{{ t("Message") }}</label>
+          <textarea id="composerInput" name="body" rows="1" maxlength="2000" placeholder="{{ t('Message…') }}" required></textarea>
+          <button type="submit" class="ui-composer__send">{{ t("Send") }}</button>
+        </div>
       </form>
     </section>
   {% elif inbox is not none %}
@@ -209,9 +209,14 @@
       else note(T.pushed, false);
     }
 
+    const MAX_H = 132;  // about five lines
     function grow() {
       input.style.height = "auto";
-      input.style.height = Math.min(input.scrollHeight, 132) + "px";
+      const h = Math.min(input.scrollHeight, MAX_H);
+      input.style.height = h + "px";
+      // No scrollbar until the text is longer than the box can show.
+      input.style.overflowY = input.scrollHeight > MAX_H ? "auto" : "hidden";
+      form.classList.toggle("has-text", input.value.trim().length > 0);
     }
 
     form.addEventListener("submit", function (e) {
@@ -243,6 +248,7 @@
     });
 
     updateSeen();
+    grow();
     toBottom();
     window.__chatPoll = window.setInterval(poll, 3000);
     // Phones pause timers while the app is in the background; catch up the moment it's back.
