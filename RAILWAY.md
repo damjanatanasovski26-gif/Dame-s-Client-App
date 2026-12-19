@@ -14,6 +14,8 @@ Set these in your app service:
 - `SESSION_COOKIE_SAMESITE=Lax`
 - `TRUST_PROXY=1`
 - `FLASK_DEBUG=0`
+- `APP_TIMEZONE=Europe/Skopje` (default; controls what "today" means for weeks, due dates and reminders)
+- `ADMIN_DEFAULT_PASSWORD=<strong password>` (optional; used only if no admin exists yet. If unset, a random password is generated and printed once in the deploy log)
 
 Database URL:
 - Preferred: set `TRAINER_DATABASE_URI` to Railway Postgres connection string.

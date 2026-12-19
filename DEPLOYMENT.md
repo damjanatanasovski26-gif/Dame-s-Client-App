@@ -17,8 +17,8 @@ Use a production WSGI server with `wsgi:app`.
 
 ### Waitress (Windows-friendly)
 ```powershell
-venv\Scripts\pip.exe install waitress
-venv\Scripts\waitress-serve.exe --listen=127.0.0.1:8000 wsgi:app
+.venv\Scripts\pip.exe install waitress
+.venv\Scripts\waitress-serve.exe --listen=127.0.0.1:8000 wsgi:app
 ```
 
 ### Gunicorn (Linux)
@@ -31,20 +31,20 @@ gunicorn -w 3 -b 127.0.0.1:8000 wsgi:app
 Run migrations before starting/restarting production instances:
 
 ```powershell
-venv\Scripts\flask.exe --app app db upgrade
+.venv\Scripts\flask.exe --app app db upgrade
 ```
 
 When models change:
 
 ```powershell
-venv\Scripts\flask.exe --app app db migrate -m "describe change"
-venv\Scripts\flask.exe --app app db upgrade
+.venv\Scripts\flask.exe --app app db migrate -m "describe change"
+.venv\Scripts\flask.exe --app app db upgrade
 ```
 
 For an already-existing database that predates migrations (one-time):
 
 ```powershell
-venv\Scripts\flask.exe --app app db stamp head
+.venv\Scripts\flask.exe --app app db stamp head
 ```
 
 ## 4) Reverse Proxy (Nginx/Caddy)
@@ -62,7 +62,7 @@ venv\Scripts\flask.exe --app app db stamp head
 Run this before deploying:
 
 ```powershell
-venv\Scripts\python.exe scripts\ci_check.py
+.venv\Scripts\python.exe scripts\ci_check.py
 ```
 
 This executes:

@@ -21,6 +21,7 @@ import shutil
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from math import ceil
 from werkzeug.utils import secure_filename
 import uuid
@@ -132,6 +133,12 @@ app.config["TESSERACT_LANGS"] = os.environ.get("TESSERACT_LANGS", "eng+mkd+sqi+d
 app.config["PUSH_VAPID_PUBLIC_KEY"] = os.environ.get("PUSH_VAPID_PUBLIC_KEY", "").strip()
 app.config["PUSH_VAPID_PRIVATE_KEY"] = os.environ.get("PUSH_VAPID_PRIVATE_KEY", "").strip()
 app.config["PUSH_VAPID_SUBJECT"] = os.environ.get("PUSH_VAPID_SUBJECT", "mailto:admin@example.com").strip()
+app.config["APP_TIMEZONE"] = os.environ.get("APP_TIMEZONE", "Europe/Skopje").strip()
+
+try:
+    APP_TZ = ZoneInfo(app.config["APP_TIMEZONE"])
+except (ZoneInfoNotFoundError, ValueError):
+    APP_TZ = timezone.utc
 
 os.makedirs(app.config["UPLOAD_PROGRESS_DIR"], exist_ok=True)
 os.makedirs(app.config["UPLOAD_LABEL_DIR"], exist_ok=True)
@@ -158,7 +165,12 @@ def pwa_service_worker():
 
 def utc_now():
     # Use naive UTC timestamps because DB DateTime columns are timezone-naive.
-    return datetime.utcnow()
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def local_today():
+    # The server runs in UTC, but "today" (weeks, due dates, nutrition days) is the coach's local day.
+    return datetime.now(APP_TZ).date()
 
 
 def get_csrf_token():
@@ -421,7 +433,7 @@ class FoodLogEntry(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
     food_id = db.Column(db.Integer, db.ForeignKey("food_item.id"), nullable=False, index=True)
-    logged_for = db.Column(db.Date, nullable=False, default=date.today, index=True)
+    logged_for = db.Column(db.Date, nullable=False, default=local_today, index=True)
     meal_type = db.Column(db.String(20), nullable=False, default="snack")
     quantity_grams = db.Column(db.Float, nullable=False)
     food_name = db.Column(db.String(160), nullable=False)
@@ -529,7 +541,7 @@ class PaymentReminderLog(db.Model):
     client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
     payment_id = db.Column(db.Integer, db.ForeignKey("payment.id"), nullable=False, index=True)
     reminder_key = db.Column(db.String(20), nullable=False)
-    sent_on = db.Column(db.Date, nullable=False, default=date.today, index=True)
+    sent_on = db.Column(db.Date, nullable=False, default=local_today, index=True)
     created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
 
     __table_args__ = (
@@ -541,7 +553,7 @@ class WeightReminderLog(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
     reminder_key = db.Column(db.String(20), nullable=False, default="daily_weight")
-    sent_on = db.Column(db.Date, nullable=False, default=date.today, index=True)
+    sent_on = db.Column(db.Date, nullable=False, default=local_today, index=True)
     created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
 
     __table_args__ = (
@@ -561,11 +573,31 @@ class LoginThrottle(db.Model):
 # =========================
 # Helpers
 # =========================
+# POST endpoints a client may still use while a password change is pending.
+PASSWORD_CHANGE_ALLOWED_ENDPOINTS = {"change_client_password", "push_subscribe", "push_unsubscribe"}
+
+
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
-        if not session.get("user_id"):
+        user = current_user()
+        # Re-check the account on every request so deactivation/deletion takes effect immediately.
+        if not user or user.role == "disabled":
+            session.clear()
             return redirect(url_for("login"))
+        session["role"] = user.role
+        session["client_id"] = user.client_id
+
+        if (
+            user.role == "client"
+            and user.must_change_password
+            and request.method == "POST"
+            and request.endpoint not in PASSWORD_CHANGE_ALLOWED_ENDPOINTS
+        ):
+            err = "You must set a new password before using other tabs."
+            if "ajax" in request.path or request.is_json:
+                return jsonify({"ok": False, "error": err}), 403
+            return redirect(url_for("client_profile", client_id=user.client_id, tab="info", err=err))
         return view(*args, **kwargs)
     return wrapped
 
@@ -582,7 +614,7 @@ def current_user():
     uid = session.get("user_id")
     if not uid:
         return None
-    return User.query.filter_by(id=uid).first()
+    return db.session.get(User, uid)
 
 
 def can_use_budget(user=None):
@@ -973,6 +1005,10 @@ def get_nutrition_label_draft(client_id: int):
     return session.get(nutrition_label_draft_session_key(client_id), {})
 
 
+def food_is_logged(food_id: int) -> bool:
+    return db.session.query(FoodLogEntry.id).filter_by(food_id=food_id).first() is not None
+
+
 def get_accessible_food(client_id: int, food_id: int):
     return (
         FoodItem.query
@@ -1170,7 +1206,8 @@ def import_capnutra_foods(food_rows: list[dict] | None = None, prune_missing: bo
     removed = 0
     if food_rows is None or prune_missing:
         for ref, food in existing.items():
-            if ref not in seen_refs:
+            # Logged foods stay: FoodLogEntry.food_id is a required foreign key.
+            if ref not in seen_refs and not food_is_logged(food.id):
                 db.session.delete(food)
                 removed += 1
 
@@ -1290,7 +1327,7 @@ def seed_reference_foods():
 
     changed = 0
     for slug, food in existing.items():
-        if slug in desired:
+        if slug in desired or food_is_logged(food.id):
             continue
         db.session.delete(food)
         changed += 1
@@ -2049,8 +2086,8 @@ def parse_strength_date_range(start_raw: str | None, end_raw: str | None, entrie
         min_day = entries[0].logged_at.date()
         max_day = entries[-1].logged_at.date()
     else:
-        min_day = date.today()
-        max_day = date.today()
+        min_day = local_today()
+        max_day = local_today()
 
     if end_date is None:
         end_date = max_day
@@ -2501,7 +2538,7 @@ def nutrition_summary_payload(nutrition_summary: dict):
 
 
 def nutrition_day_label(day: date):
-    today = date.today()
+    today = local_today()
     if day == today:
         return "Today"
     if day == today - timedelta(days=1):
@@ -2554,7 +2591,7 @@ def parse_phone(value):
 
 
 def build_session_calendar(sessions: list[SessionLog], target_date: date | None = None):
-    target = target_date or date.today()
+    target = target_date or local_today()
     year = target.year
     month = target.month
     month_name = calendar.month_name[month]
@@ -2572,7 +2609,7 @@ def build_session_calendar(sessions: list[SessionLog], target_date: date | None 
     for _ in range(offset):
         cells.append({"day": None, "count": 0, "is_today": False})
     for day_num in range(1, days_in_month + 1):
-        today = date.today()
+        today = local_today()
         cells.append({
             "day": day_num,
             "count": session_counts.get(day_num, 0),
@@ -2644,7 +2681,7 @@ def build_budget_week_view(user_id: int, ws: date):
         ).all()
     }
 
-    today = date.today()
+    today = local_today()
     days = []
     total_spent = 0
     for i in range(7):
@@ -2731,19 +2768,29 @@ def compute_all_time_savings(user_id: int) -> int:
 
 
 def seed_admin():
-    existing = User.query.filter_by(username="admin").first()
-    if not existing:
-        default_admin_username = os.environ.get("ADMIN_DEFAULT_USERNAME", "admin")
-        default_admin_password = os.environ.get("ADMIN_DEFAULT_PASSWORD", "admin123")
-        u = User(
-            username=default_admin_username,
-            password_hash=generate_password_hash(default_admin_password),
-            role="admin",
-            client_id=None,
-        )
-        db.session.add(u)
-        db.session.commit()
-        print(f"Created default admin: {default_admin_username} / {default_admin_password}")
+    # Check for any admin, not the "admin" username: the admin may have renamed themselves,
+    # and this runs on every deploy.
+    if User.query.filter_by(role="admin").first():
+        return
+    default_admin_username = os.environ.get("ADMIN_DEFAULT_USERNAME", "admin")
+    env_password = os.environ.get("ADMIN_DEFAULT_PASSWORD")
+    default_admin_password = env_password or secrets.token_urlsafe(12)
+    if User.query.filter_by(username=default_admin_username).first():
+        print(f"Cannot create admin: username '{default_admin_username}' is taken by a non-admin user.")
+        return
+    u = User(
+        username=default_admin_username,
+        password_hash=generate_password_hash(default_admin_password),
+        role="admin",
+        client_id=None,
+    )
+    db.session.add(u)
+    db.session.commit()
+    if env_password:
+        print(f"Created admin '{default_admin_username}' with the password from ADMIN_DEFAULT_PASSWORD.")
+    else:
+        # Shown once, on first creation only, so the coach can log in and change it.
+        print(f"Created admin '{default_admin_username}' with generated password: {default_admin_password}")
 
 
 @app.cli.command("seed-admin")
@@ -2797,7 +2844,7 @@ def generate_push_keys_command():
 
 def get_current_plan(client_id: int):
     """Returns (sessions_per_week, current_status dict or None) based on latest payment."""
-    today = date.today()
+    today = local_today()
 
     latest_payment = (
         Payment.query.filter_by(client_id=client_id)
@@ -2866,7 +2913,7 @@ def weight_reminder_message(client: Client):
         "icon": "/static/images/barbell.png",
         "badge": "/static/images/barbell.png",
         "url": f"/client/{client.id}?tab=stats",
-        "tag": f"weight-reminder-{client.id}-{date.today().isoformat()}",
+        "tag": f"weight-reminder-{client.id}-{local_today().isoformat()}",
     }
 
 
@@ -2898,7 +2945,7 @@ def send_push_subscription(subscription: PushSubscription, payload: dict):
 
 
 def send_due_payment_reminders(*, dry_run: bool = False):
-    today = date.today()
+    today = local_today()
     stats = {"checked": 0, "eligible": 0, "sent": 0, "skipped": 0, "failed": 0, "inactive": 0}
     clients = Client.query.filter_by(is_active=True).order_by(Client.id.asc()).all()
 
@@ -2966,7 +3013,7 @@ def send_due_payment_reminders(*, dry_run: bool = False):
 
 
 def send_daily_weight_reminders(*, dry_run: bool = False):
-    today = date.today()
+    today = local_today()
     reminder_key = "daily_weight"
     stats = {"checked": 0, "eligible": 0, "sent": 0, "skipped": 0, "failed": 0, "inactive": 0}
     clients = Client.query.filter_by(is_active=True).order_by(Client.id.asc()).all()
@@ -3047,12 +3094,14 @@ def send_weight_reminders_command(dry_run):
 
 def compute_sessions(client: Client, sessions_per_week: int):
     """Compute used/remaining for current week including rollover."""
-    today = date.today()
+    today = local_today()
     ws = week_start(today)
+    week_start_dt = datetime(ws.year, ws.month, ws.day)
 
     used_this_week = (
         SessionLog.query.filter_by(client_id=client.id)
-        .filter(SessionLog.date >= datetime(ws.year, ws.month, ws.day, tzinfo=timezone.utc))
+        .filter(SessionLog.date >= week_start_dt)
+        .filter(SessionLog.date < week_start_dt + timedelta(days=7))
         .count()
     )
 
@@ -3292,7 +3341,7 @@ def budget_tracker():
         return "Forbidden", 403
 
     requested = parse_iso_date(request.args.get("week"))
-    ws = week_start(requested or date.today())
+    ws = week_start(requested or local_today())
     view = build_budget_week_view(user.id, ws)
 
     return render_template(
@@ -3301,8 +3350,8 @@ def budget_tracker():
         view=view,
         prev_week=(ws - timedelta(days=7)).isoformat(),
         next_week=(ws + timedelta(days=7)).isoformat(),
-        this_week=week_start(date.today()).isoformat(),
-        is_current_week=(ws == week_start(date.today())),
+        this_week=week_start(local_today()).isoformat(),
+        is_current_week=(ws == week_start(local_today())),
         all_time_savings=compute_all_time_savings(user.id),
         is_admin=is_admin(),
         back_url=(url_for("index") if is_admin() else url_for("client_profile", client_id=user.client_id, tab="info")),
@@ -3318,7 +3367,7 @@ def set_weekly_budget():
     if not can_use_budget(user):
         return "Forbidden", 403
 
-    ws = week_start(parse_iso_date(request.form.get("week_start")) or date.today())
+    ws = week_start(parse_iso_date(request.form.get("week_start")) or local_today())
     raw = (request.form.get("weekly_budget") or "").strip()
     try:
         amount = round(max(0.0, float(raw)))
@@ -3402,7 +3451,7 @@ def client_profile(client_id):
     client = get_or_404(Client, client_id)
     seed_reference_foods()
     tab = request.args.get("tab", "info")
-    nutrition_date = parse_iso_date(request.args.get("nutrition_date")) or date.today()
+    nutrition_date = parse_iso_date(request.args.get("nutrition_date")) or local_today()
     strength_exercise = (request.args.get("strength_exercise") or "").strip()
     poster_start_raw = None
     poster_end_raw = None
@@ -3543,7 +3592,7 @@ def client_profile(client_id):
         .all()
     )
 
-    today = date.today()
+    today = local_today()
     payments_view = []
     for idx, p in enumerate(payments):
         due = payment_due_date(p)
@@ -3580,7 +3629,7 @@ def client_profile(client_id):
         .all()
     )
     pending_today_appointments = []
-    today = date.today()
+    today = local_today()
     if not is_admin():
         pending_today_appointments = [
             a for a in appointments
@@ -3715,7 +3764,7 @@ def client_profile(client_id):
         food_usage_stats=food_usage_stats,
         food_logs=food_logs,
         nutrition_date=nutrition_date,
-        nutrition_today=date.today(),
+        nutrition_today=local_today(),
         nutrition_day_title=nutrition_day_label(nutrition_date),
         nutrition_summary=nutrition_summary,
         nutrition_search_results=nutrition_search_results,
@@ -4031,9 +4080,46 @@ def delete_client(client_id):
         return "Forbidden", 403
 
     client = get_or_404(Client, client_id)
-    db.session.delete(client)
+    photo_paths = delete_client_data(client)
     db.session.commit()
+    for path in photo_paths:
+        if os.path.exists(path):
+            try:
+                os.remove(path)
+            except Exception:
+                pass
     return redirect(url_for("index"))
+
+
+def delete_client_data(client: Client):
+    """Delete a client and every row that references it.
+
+    Models have no ORM cascades, and PostgreSQL enforces foreign keys, so children are removed
+    explicitly, most-dependent first.
+    """
+    cid = client.id
+    user_ids = [u.id for u in User.query.filter_by(client_id=cid).filter(User.role != "admin").all()]
+    own_food_ids = [f.id for f in FoodItem.query.filter_by(client_id=cid).all()]
+    photo_files = [p.file_name for p in ProgressPhoto.query.filter_by(client_id=cid).all()]
+
+    PaymentReminderLog.query.filter_by(client_id=cid).delete(synchronize_session=False)
+    WeightReminderLog.query.filter_by(client_id=cid).delete(synchronize_session=False)
+    PushSubscription.query.filter(
+        or_(PushSubscription.client_id == cid, PushSubscription.user_id.in_(user_ids))
+    ).delete(synchronize_session=False)
+    FoodLogEntry.query.filter(
+        or_(FoodLogEntry.client_id == cid, FoodLogEntry.food_id.in_(own_food_ids))
+    ).delete(synchronize_session=False)
+    for model in (FoodItem, StrengthLogEntry, Measurement, SessionLog, ClientNote,
+                  Appointment, ProgressPhoto, ClientGoal, Payment):
+        model.query.filter_by(client_id=cid).delete(synchronize_session=False)
+    if user_ids:
+        BudgetDay.query.filter(BudgetDay.user_id.in_(user_ids)).delete(synchronize_session=False)
+        BudgetWeek.query.filter(BudgetWeek.user_id.in_(user_ids)).delete(synchronize_session=False)
+        User.query.filter(User.id.in_(user_ids)).delete(synchronize_session=False)
+    db.session.delete(client)
+    # Returned so the caller can remove the files only after the commit succeeds.
+    return [os.path.join(app.config["UPLOAD_PROGRESS_DIR"], name) for name in photo_files]
 
 
 @app.route("/client/<int:client_id>/status", methods=["POST"])
@@ -4234,7 +4320,7 @@ def update_calorie_target(client_id):
 
     client = get_or_404(Client, client_id)
     target_raw = (request.form.get("daily_calorie_target") or "").strip()
-    nutrition_date = parse_iso_date(request.form.get("nutrition_date")) or date.today()
+    nutrition_date = parse_iso_date(request.form.get("nutrition_date")) or local_today()
     if not target_raw:
         client.daily_calorie_target = None
         db.session.commit()
@@ -4260,7 +4346,7 @@ def update_calorie_target_ajax(client_id):
 
     client = get_or_404(Client, client_id)
     target_raw = (request.form.get("daily_calorie_target") or "").strip()
-    nutrition_date = parse_iso_date(request.form.get("nutrition_date")) or date.today()
+    nutrition_date = parse_iso_date(request.form.get("nutrition_date")) or local_today()
 
     if not target_raw:
         client.daily_calorie_target = None
@@ -4310,8 +4396,8 @@ def nutrition_day_summary_ajax(client_id):
         return jsonify({"success": False, "error": "Forbidden"}), 403
 
     client = get_or_404(Client, client_id)
-    nutrition_date = parse_iso_date(request.args.get("nutrition_date")) or date.today()
-    if nutrition_date > date.today():
+    nutrition_date = parse_iso_date(request.args.get("nutrition_date")) or local_today()
+    if nutrition_date > local_today():
         return jsonify({"success": False, "error": "Future days are not available."}), 400
 
     food_logs = (
@@ -4325,7 +4411,7 @@ def nutrition_day_summary_ajax(client_id):
         "nutrition_date": nutrition_date.isoformat(),
         "date_label": nutrition_day_label(nutrition_date),
         "date_display": nutrition_date.strftime("%d/%m/%Y"),
-        "is_today": nutrition_date == date.today(),
+        "is_today": nutrition_date == local_today(),
         "nutrition_summary": nutrition_summary_payload(nutrition_summary),
     })
 
@@ -4337,7 +4423,7 @@ def add_food_item(client_id):
         return "Forbidden", 403
 
     client = get_or_404(Client, client_id)
-    nutrition_date = parse_iso_date(request.form.get("nutrition_date")) or date.today()
+    nutrition_date = parse_iso_date(request.form.get("nutrition_date")) or local_today()
     name = (request.form.get("name") or "").strip()
     if not name:
         return nutrition_redirect(client.id, err="Food name is required.", logged_for=nutrition_date)
@@ -4405,7 +4491,7 @@ def search_food_sources(client_id):
 
     client = get_or_404(Client, client_id)
     seed_reference_foods()
-    logged_for = parse_iso_date(request.form.get("nutrition_date")) or date.today()
+    logged_for = parse_iso_date(request.form.get("nutrition_date")) or local_today()
     source = (request.form.get("source") or "").strip().lower()
     query = (request.form.get("query") or "").strip()
     if not query:
@@ -4436,7 +4522,7 @@ def import_food_search_result(client_id):
         return "Forbidden", 403
 
     client = get_or_404(Client, client_id)
-    logged_for = parse_iso_date(request.form.get("nutrition_date")) or date.today()
+    logged_for = parse_iso_date(request.form.get("nutrition_date")) or local_today()
     try:
         idx = int(request.form.get("result_index") or "-1")
     except ValueError:
@@ -4479,7 +4565,7 @@ def add_food_log_entry(client_id):
         return "Forbidden", 403
 
     client = get_or_404(Client, client_id)
-    logged_for = parse_iso_date(request.form.get("logged_for")) or date.today()
+    logged_for = parse_iso_date(request.form.get("logged_for")) or local_today()
 
     food_id_raw = (request.form.get("food_id") or "").strip()
     if not food_id_raw:
@@ -4537,7 +4623,7 @@ def add_food_log_entry_ajax(client_id):
         return jsonify({"success": False, "error": "Forbidden"}), 403
 
     client = get_or_404(Client, client_id)
-    logged_for = parse_iso_date(request.form.get("logged_for")) or date.today()
+    logged_for = parse_iso_date(request.form.get("logged_for")) or local_today()
 
     food_id_raw = (request.form.get("food_id") or "").strip()
     if not food_id_raw:
@@ -4610,7 +4696,7 @@ def scan_food_label(client_id):
         return "Forbidden", 403
 
     client = get_or_404(Client, client_id)
-    logged_for = parse_iso_date(request.form.get("nutrition_date")) or date.today()
+    logged_for = parse_iso_date(request.form.get("nutrition_date")) or local_today()
     if not label_scan_enabled():
         return nutrition_redirect(
             client.id,
@@ -5082,7 +5168,7 @@ def add_session(client_id):
     )
 
     session_date_raw = (request.form.get("session_date") or "").strip()
-    session_day = parse_iso_date(session_date_raw) if session_date_raw else date.today()
+    session_day = parse_iso_date(session_date_raw) if session_date_raw else local_today()
     if not session_day:
         return redirect(url_for(
             "client_profile",
@@ -5090,7 +5176,7 @@ def add_session(client_id):
             tab="info",
             err="Invalid session date."
         ))
-    if session_day > date.today():
+    if session_day > local_today():
         return redirect(url_for(
             "client_profile",
             client_id=client.id,
@@ -5165,7 +5251,7 @@ def transfer_sessions(client_id):
         else (client.weekly_sessions or 0)
     )
 
-    today = date.today()
+    today = local_today()
     ws = week_start(today)
 
     if client.last_transfer_week == ws:
@@ -5324,6 +5410,7 @@ def delete_payment(client_id, payment_id):
     p = get_or_404(Payment, payment_id)
     if p.client_id != client_id:
         abort(404)
+    PaymentReminderLog.query.filter_by(payment_id=p.id).delete(synchronize_session=False)
     db.session.delete(p)
     db.session.commit()
     return redirect(url_for("client_profile", client_id=client_id, tab="payments"))

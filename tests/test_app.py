@@ -5,10 +5,19 @@ from datetime import date, datetime
 from io import BytesIO
 from unittest.mock import Mock, patch
 
-from werkzeug.security import generate_password_hash
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
+from werkzeug.security import check_password_hash, generate_password_hash
 from openpyxl import Workbook
 
-from app import app, db, BudgetDay, BudgetWeek, Client, ClientGoal, FoodItem, FoodLogEntry, Measurement, Payment, SessionLog, StrengthLogEntry, User, import_capnutra_foods, is_probable_nutrition_label, parse_capnutra_food_rows, parse_capnutra_total_pages, parse_label_text, scan_label_file_text, seed_reference_foods
+from app import app, db, BudgetDay, BudgetWeek, Client, ClientGoal, ClientNote, FoodItem, FoodLogEntry, Measurement, Payment, PaymentReminderLog, PushSubscription, SessionLog, StrengthLogEntry, User, WeightReminderLog, import_capnutra_foods, seed_admin, is_probable_nutrition_label, parse_capnutra_food_rows, parse_capnutra_total_pages, parse_label_text, scan_label_file_text, seed_reference_foods
+
+
+@event.listens_for(Engine, "connect")
+def _enable_sqlite_foreign_keys(dbapi_connection, _record):
+    # Production runs on PostgreSQL, which enforces foreign keys; make the SQLite test DB do the same.
+    if dbapi_connection.__class__.__module__.startswith("sqlite3"):
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
 
 class TrainerAppTests(unittest.TestCase):
@@ -947,6 +956,123 @@ class TrainerAppTests(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.mimetype, "image/png")
+
+    def test_admin_can_delete_client_with_related_data(self):
+        client_id = self._create_client(name="Leaving")
+        other_id = self._create_client(name="Staying")
+        self._create_user("admin", "admin123", role="admin")
+        user_id = self._create_user("leaving_user", "pass123", client_id=client_id)
+
+        with app.app_context():
+            payment = Payment(client_id=client_id, start_date=date(2026, 1, 1), months=1, amount_paid=5000)
+            food = FoodItem(client_id=client_id, name="Own Food", calories_per_100g=100)
+            db.session.add_all([payment, food])
+            db.session.flush()
+            db.session.add_all([
+                Measurement(client_id=client_id, weight=80),
+                SessionLog(client_id=client_id, note="s"),
+                ClientNote(client_id=client_id, text="n"),
+                FoodLogEntry(client_id=client_id, food_id=food.id, quantity_grams=100, food_name="Own Food"),
+                PaymentReminderLog(client_id=client_id, payment_id=payment.id, reminder_key="7d"),
+                WeightReminderLog(client_id=client_id),
+                PushSubscription(user_id=user_id, client_id=client_id, endpoint="https://push/x", p256dh="k", auth="a"),
+                BudgetDay(user_id=user_id, day=date(2026, 1, 2), spent=100),
+                Measurement(client_id=other_id, weight=70),
+            ])
+            db.session.commit()
+
+        self._login("admin", "admin123")
+        resp = self.client.post(f"/delete/{client_id}", data={}, follow_redirects=False)
+
+        self.assertEqual(resp.status_code, 302)
+        with app.app_context():
+            self.assertIsNone(db.session.get(Client, client_id))
+            self.assertIsNone(db.session.get(User, user_id))
+            self.assertEqual(Payment.query.count(), 0)
+            self.assertEqual(FoodLogEntry.query.count(), 0)
+            self.assertEqual(PushSubscription.query.count(), 0)
+            self.assertEqual(BudgetDay.query.count(), 0)
+            self.assertEqual(Measurement.query.filter_by(client_id=other_id).count(), 1)
+
+    def test_admin_can_delete_payment_that_sent_reminders(self):
+        client_id = self._create_client(name="Reminded")
+        self._create_user("admin", "admin123", role="admin")
+        with app.app_context():
+            payment = Payment(client_id=client_id, start_date=date(2026, 1, 1), months=1, amount_paid=5000)
+            db.session.add(payment)
+            db.session.flush()
+            db.session.add(PaymentReminderLog(client_id=client_id, payment_id=payment.id, reminder_key="7d"))
+            db.session.commit()
+            payment_id = payment.id
+
+        self._login("admin", "admin123")
+        resp = self.client.post(f"/client/{client_id}/payments/delete/{payment_id}", data={}, follow_redirects=False)
+
+        self.assertEqual(resp.status_code, 302)
+        with app.app_context():
+            self.assertIsNone(db.session.get(Payment, payment_id))
+
+    def test_deactivated_client_is_logged_out_of_existing_session(self):
+        client_id = self._create_client(name="Paused")
+        user_id = self._create_user("paused_user", "pass123", client_id=client_id)
+        self._login("paused_user", "pass123")
+        self.assertEqual(self.client.get(f"/client/{client_id}").status_code, 200)
+
+        with app.app_context():
+            db.session.get(User, user_id).role = "disabled"
+            db.session.commit()
+
+        resp = self.client.get(f"/client/{client_id}", follow_redirects=False)
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/login", resp.headers["Location"])
+
+    def test_pending_password_change_blocks_other_client_posts(self):
+        client_id = self._create_client(name="Fresh")
+        user_id = self._create_user("fresh_user", "pass123", client_id=client_id)
+        with app.app_context():
+            db.session.get(User, user_id).must_change_password = True
+            db.session.commit()
+        self._login("fresh_user", "pass123")
+
+        resp = self.client.post(f"/client/{client_id}/stats/add", data={"weight": "80"}, follow_redirects=False)
+        self.assertEqual(resp.status_code, 302)
+        with app.app_context():
+            self.assertEqual(Measurement.query.count(), 0)
+
+        resp = self.client.post(
+            f"/client/{client_id}/change-password",
+            data={"current_password": "pass123", "username": "fresh_user", "new_password": "newpass1", "confirm_password": "newpass1"},
+            follow_redirects=False,
+        )
+        self.assertEqual(resp.status_code, 302)
+        with app.app_context():
+            self.assertFalse(db.session.get(User, user_id).must_change_password)
+
+    def test_seed_admin_does_not_recreate_default_admin_after_rename(self):
+        self._create_user("coach", "secret123", role="admin")
+        with app.app_context():
+            seed_admin()
+            self.assertEqual(User.query.filter_by(role="admin").count(), 1)
+            self.assertIsNone(User.query.filter_by(username="admin").first())
+
+    def test_seed_admin_never_uses_hardcoded_default_password(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ADMIN_DEFAULT_PASSWORD", None)
+            with app.app_context():
+                seed_admin()
+                admin = User.query.filter_by(role="admin").one()
+                self.assertFalse(check_password_hash(admin.password_hash, "admin123"))
+
+    def test_seed_food_prune_keeps_foods_that_were_logged(self):
+        client_id = self._create_client(name="Logger")
+        with app.app_context():
+            retired = FoodItem(name="Retired Seed", source="seed", source_ref="retired-slug", calories_per_100g=50)
+            db.session.add(retired)
+            db.session.flush()
+            db.session.add(FoodLogEntry(client_id=client_id, food_id=retired.id, quantity_grams=100, food_name="Retired Seed"))
+            db.session.commit()
+            seed_reference_foods()
+            self.assertIsNotNone(FoodItem.query.filter_by(source_ref="retired-slug").first())
 
 if __name__ == "__main__":
     unittest.main()
