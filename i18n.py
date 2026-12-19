@@ -289,6 +289,7 @@ MK = {
     "Reminders aren't set up on the server yet. Ask your coach.": "Потсетниците сè уште не се поставени. Прашајте го тренерот.",
     "Notifications are blocked. Allow them in your phone settings.": "Известувањата се блокирани. Дозволете ги во поставките на телефонот.",
     "Couldn't change reminders. Try again.": "Не успеа промената. Обидете се повторно.",
+    "Tap Allow when your phone asks, to turn reminders on.": "Допрете Дозволи кога телефонот ќе праша, за да се вклучат потсетниците.",
     "Username and password": "Корисничко име и лозинка",
     "For your security, choose a new password. Use the temporary password from your coach as the current password.": "За ваша безбедност, изберете нова лозинка. Привремената лозинка од тренерот внесете ја како моментална.",
 

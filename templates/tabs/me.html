@@ -102,6 +102,7 @@
       "preparing": t("Turning on…"),
       "not_configured": t("Reminders aren't set up on the server yet. Ask your coach."),
       "denied": t("Notifications are blocked. Allow them in your phone settings."),
+      "dismissed": t("Tap Allow when your phone asks, to turn reminders on."),
       "failed": t("Couldn't change reminders. Try again."),
     }|tojson }};
 
@@ -142,15 +143,29 @@
       const subscription = await registration.pushManager.getSubscription();
       setEnabledUi(Boolean(subscription));
     }
+    function askPermission() {
+      // Must run synchronously inside the tap: phones (iOS especially) only honour a
+      // permission request made directly from the user gesture, not after a network call.
+      // Older Safari also only supports the callback form, so accept either.
+      return new Promise(function (resolve) {
+        if (Notification.permission === "granted") { resolve("granted"); return; }
+        const maybe = Notification.requestPermission(resolve);
+        if (maybe && typeof maybe.then === "function") maybe.then(resolve, function () { resolve(Notification.permission); });
+      });
+    }
+
     enableBtn.addEventListener("click", async function () {
+      const permissionPromise = askPermission();
       try {
         enableBtn.disabled = true;
         statusEl.textContent = text.preparing;
+        const answer = await permissionPromise;
+        // Trust the browser's recorded state too; some versions resolve with a stale value.
+        const permission = Notification.permission === "granted" ? "granted" : answer;
+        if (permission !== "granted") throw new Error(permission === "denied" ? text.denied : text.dismissed);
         const keyResp = await fetch("{{ url_for('push_public_key') }}", { credentials: "same-origin", cache: "no-store" });
         const keyData = await keyResp.json();
         if (!keyData.enabled || !keyData.publicKey) throw new Error(text.not_configured);
-        const permission = await Notification.requestPermission();
-        if (permission !== "granted") throw new Error(text.denied);
         const registration = await getRegistration();
         const subscription = await registration.pushManager.subscribe({
           userVisibleOnly: true,
