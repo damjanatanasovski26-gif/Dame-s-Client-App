@@ -10,6 +10,14 @@ from sqlalchemy.engine import Engine
 from werkzeug.security import check_password_hash, generate_password_hash
 from openpyxl import Workbook
 
+# The database must be chosen BEFORE app is imported: Flask-SQLAlchemy creates its engine at
+# import time, so changing SQLALCHEMY_DATABASE_URI later has no effect and every setUp's
+# drop_all() would wipe whatever database .env points at.
+_fd, TEST_DB_PATH = tempfile.mkstemp(prefix="trainer_test_", suffix=".db")
+os.close(_fd)
+os.environ["TRAINER_DATABASE_URI"] = f"sqlite:///{TEST_DB_PATH}"
+os.environ.pop("DATABASE_URL", None)
+
 from app import app, db, BudgetDay, BudgetWeek, Client, ClientGoal, ClientNote, FoodItem, FoodLogEntry, Measurement, Payment, PaymentReminderLog, PushSubscription, SessionLog, StrengthLogEntry, User, WeightReminderLog, import_capnutra_foods, seed_admin, is_probable_nutrition_label, parse_capnutra_food_rows, parse_capnutra_total_pages, parse_label_text, scan_label_file_text, seed_reference_foods
 
 
@@ -23,15 +31,17 @@ def _enable_sqlite_foreign_keys(dbapi_connection, _record):
 class TrainerAppTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        fd, cls.db_path = tempfile.mkstemp(prefix="trainer_test_", suffix=".db")
-        os.close(fd)
-
+        cls.db_path = TEST_DB_PATH
         app.config.update(
             TESTING=True,
-            SQLALCHEMY_DATABASE_URI=f"sqlite:///{cls.db_path}",
             SQLALCHEMY_TRACK_MODIFICATIONS=False,
             CSRF_ENABLED=False,
         )
+        # Every test drops all tables. Refuse to run against anything but the temp file.
+        with app.app_context():
+            actual = os.path.abspath(db.engine.url.database or "")
+        if actual != os.path.abspath(TEST_DB_PATH):
+            raise RuntimeError(f"Tests are connected to {db.engine.url!r}, not the temp test database. Aborting.")
 
     @classmethod
     def tearDownClass(cls):
