@@ -146,6 +146,20 @@
     })();
 
     (function () {
+      // Language switch: save the choice with a direct request, then reload the page.
+      document.addEventListener("click", function (e) {
+        const link = e.target.closest("[data-lang-switch] a");
+        if (!link || e.metaKey || e.ctrlKey) return;
+        e.preventDefault();
+        if (link.classList.contains("is-active")) return;
+        link.closest("[data-lang-switch]").classList.add("is-busy");
+        fetch(link.getAttribute("href"), { credentials: "same-origin", cache: "no-store", headers: { "X-Requested-With": "XMLHttpRequest" } })
+          .then(function () { window.location.reload(); })
+          .catch(function () { window.location.href = link.getAttribute("href"); });
+      });
+    })();
+
+    (function () {
       // Keep the Chats badge current on every page: every 20 s and whenever the app comes back to the front.
       const url = {{ url_for('unread_message_count')|tojson if (viewer_is_admin or viewer_client_id) else 'null' }};
       if (!url) return;

@@ -10,7 +10,7 @@
 <section class="ui-card" aria-labelledby="langTitle">
   <div class="ui-card__head">
     <span class="ui-label" id="langTitle">{{ t("Language") }}</span>
-    <div class="ui-lang">
+    <div class="ui-lang" data-lang-switch>
       <a href="{{ url_for('set_language', code='en', next=request.path) }}" class="{{ 'is-active' if lang == 'en' }}">EN</a>
       <a href="{{ url_for('set_language', code='mk', next=request.path) }}" class="{{ 'is-active' if lang == 'mk' }}">МК</a>
     </div>

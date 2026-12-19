@@ -454,6 +454,7 @@ body.ui .ui-table tr:last-child td { border-bottom: 0; }
 /* ---------- Language switch ---------- */
 .ui-lang { display: inline-grid; grid-auto-flow: column; background: var(--khaki-tint); border-radius: 999px; padding: 3px; }
 .ui-lang a { padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 800; color: var(--muted); }
+.ui-lang.is-busy { opacity: .55; pointer-events: none; }
 .ui-lang a.is-active { background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px rgba(42, 39, 25, .14); }
 
 /* ---------- Payment sheet ---------- */

@@ -1179,6 +1179,17 @@ class TrainerAppTests(unittest.TestCase):
         self.client.get(f"/messages/{client_id}")
         self.assertEqual(self.client.get("/messages/unread").get_json()["unread"], 0)
 
+    def test_language_switch_sets_cookie_without_redirect(self):
+        resp = self.client.get("/lang/mk?next=/login", headers={"X-Requested-With": "XMLHttpRequest"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.get_json()["ok"])
+        self.assertIn("lang=mk", resp.headers.get("Set-Cookie", ""))
+        self.assertIn("Најава".encode(), self.client.get("/login").data)
+        # A plain link click still works as a redirect fallback, and never leaves the site.
+        resp = self.client.get("/lang/en?next=//evil.example/x")
+        self.assertEqual(resp.status_code, 302)
+        self.assertFalse(resp.headers["Location"].startswith("//"))
+
     def test_client_cannot_read_another_clients_messages(self):
         mine = self._create_client(name="Mine")
         other = self._create_client(name="Other")

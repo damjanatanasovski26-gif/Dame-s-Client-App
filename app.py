@@ -378,7 +378,13 @@ def set_language(code):
     if (parsed.netloc and parsed.netloc != request.host) or not target.startswith("/") \
             or target.startswith("//") or "\\" in target:
         target = url_for("index")
-    resp = redirect(target)
+    # The switch calls this with fetch and then reloads: no redirect. iOS drops cookies set
+    # on redirects that pass through the app's service worker, so the redirect version
+    # only stays as a fallback for plain link clicks.
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        resp = jsonify({"ok": code in i18n.LANGUAGES, "lang": code})
+    else:
+        resp = redirect(target)
     if code in i18n.LANGUAGES:
         resp.set_cookie(LANG_COOKIE, code, max_age=365 * 24 * 3600, samesite="Lax",
                         secure=app.config["SESSION_COOKIE_SECURE"], httponly=True)
