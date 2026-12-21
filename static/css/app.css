@@ -523,6 +523,16 @@ body.ui .ui-table tr:last-child td { border-bottom: 0; }
 .ui-macro-preview div { background: var(--sand); border-radius: var(--r-md); padding: 10px 6px; display: grid; justify-items: center; gap: 2px; }
 .ui-macro-preview b { font-size: 22px; line-height: 1; }
 .ui-macro-preview span { font-size: 11.5px; font-weight: 700; color: var(--muted); }
+/* Tappable diary row (opens the details sheet) and food-picker row with an edit button */
+.ui-logitem, .ui-foodpick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; padding: 0; }
+.ui-logitem:hover .ui-row__title, .ui-foodpick:hover .ui-row__title { text-decoration: underline; text-underline-offset: 3px; }
+.ui-foodlist .ui-meal__del:hover { background: var(--sand); color: var(--ink); }
+.ui-macro-split { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: var(--sand); }
+.ui-macro-split[hidden] { display: none; }
+.ui-macro-split i { flex: 0 1 0; min-width: 0; }
+.ui-macro-split .ui-bar--protein { background: var(--c-protein); }
+.ui-macro-split .ui-bar--carbs { background: var(--c-carbs); }
+.ui-macro-split .ui-bar--fat { background: var(--c-fat); }
 .ui-target-out { font-size: 44px; text-align: center; display: block; }
 .ui-range { width: 100%; accent-color: var(--olive); height: 32px; }
 

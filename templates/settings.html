@@ -18,6 +18,8 @@
   </div>
 </section>
 
+{% with push_for_coach = true %}{% include "push_card.html" %}{% endwith %}
+
 <section class="ui-card" aria-labelledby="dataTitle">
   <span class="ui-label" id="dataTitle">{{ t("Data and exports") }}</span>
   <div class="ui-rows">

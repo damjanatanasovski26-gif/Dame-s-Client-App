@@ -598,6 +598,10 @@ class FoodItem(db.Model):
     carbs_per_100g = db.Column(db.Float, nullable=False, default=0)
     fat_per_100g = db.Column(db.Float, nullable=False, default=0)
     created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+    # Edited foods are no longer overwritten by the CAPNUTRA/seed syncs.
+    edited_at = db.Column(db.DateTime, nullable=True)
+    # Removed foods stay in the table (diary entries reference them) but leave the picker.
+    deleted_at = db.Column(db.DateTime, nullable=True)
 
 
 class FoodLogEntry(db.Model):
@@ -721,7 +725,8 @@ class User(db.Model):
 class PushSubscription(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
-    client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
+    # None for the coach's own devices.
+    client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=True, index=True)
     endpoint = db.Column(db.Text, nullable=False, unique=True)
     p256dh = db.Column(db.Text, nullable=False)
     auth = db.Column(db.Text, nullable=False)
@@ -1210,6 +1215,7 @@ def get_accessible_food(client_id: int, food_id: int):
         FoodItem.query
         .filter(FoodItem.id == food_id)
         .filter(or_(FoodItem.client_id.is_(None), FoodItem.client_id == client_id))
+        .filter(FoodItem.deleted_at.is_(None))
         .first()
     )
 
@@ -1386,6 +1392,9 @@ def import_capnutra_foods(food_rows: list[dict] | None = None, prune_missing: bo
             food = FoodItem(client_id=None, source="capnutra", source_ref=ref)
             db.session.add(food)
             created += 1
+        elif food.edited_at or food.deleted_at:
+            # The coach changed or removed this one; keep their version.
+            continue
         else:
             updated += 1
 
@@ -1403,7 +1412,7 @@ def import_capnutra_foods(food_rows: list[dict] | None = None, prune_missing: bo
     if food_rows is None or prune_missing:
         for ref, food in existing.items():
             # Logged foods stay: FoodLogEntry.food_id is a required foreign key.
-            if ref not in seen_refs and not food_is_logged(food.id):
+            if ref not in seen_refs and not food.deleted_at and not food_is_logged(food.id):
                 db.session.delete(food)
                 removed += 1
 
@@ -1543,6 +1552,8 @@ def seed_reference_foods():
                 fat_per_100g=item["fat"],
             ))
             changed += 1
+            continue
+        if existing_item.edited_at or existing_item.deleted_at:
             continue
 
         existing_item.client_id = None
@@ -3918,6 +3929,7 @@ def client_profile(client_id):
     foods = (
         FoodItem.query
         .filter(or_(FoodItem.client_id.is_(None), FoodItem.client_id == client.id))
+        .filter(FoodItem.deleted_at.is_(None))
         .order_by(FoodItem.name.asc(), FoodItem.brand.asc(), FoodItem.id.asc())
         .all()
     )
@@ -4773,6 +4785,64 @@ def add_food_item(client_id):
     return nutrition_redirect(client.id, msg="Food saved to your library.", logged_for=nutrition_date)
 
 
+def can_manage_food(food: FoodItem, client_id: int) -> bool:
+    """Coach: any food in the library. Client: only foods they added themselves."""
+    if food.deleted_at:
+        return False
+    if food.client_id is not None and food.client_id != client_id:
+        return False
+    return is_admin() or food.client_id == client_id
+
+
+def get_managed_food_or_403(client_id: int, food_id: int):
+    if not is_admin() and current_client_id() != client_id:
+        abort(403)
+    food = get_or_404(FoodItem, food_id)
+    if not can_manage_food(food, client_id):
+        abort(403)
+    return food
+
+
+@app.route("/client/<int:client_id>/nutrition/foods/<int:food_id>/edit", methods=["POST"])
+@login_required
+def edit_food_item(client_id, food_id):
+    food = get_managed_food_or_403(client_id, food_id)
+    nutrition_date = parse_iso_date(request.form.get("nutrition_date")) or local_today()
+    name = (request.form.get("name") or "").strip()
+    if not name:
+        return nutrition_redirect(client_id, err="Food name is required.", logged_for=nutrition_date)
+
+    values = {}
+    for key, label, allow_zero in (
+        ("calories_per_100g", "Calories per 100g", False),
+        ("protein_per_100g", "Protein per 100g", True),
+        ("carbs_per_100g", "Carbs per 100g", True),
+        ("fat_per_100g", "Fat per 100g", True),
+    ):
+        values[key], err = parse_positive_float(request.form.get(key), label, allow_zero=allow_zero)
+        if err:
+            return nutrition_redirect(client_id, err=err, logged_for=nutrition_date)
+
+    food.name = name[:120]
+    food.brand = ((request.form.get("brand") or "").strip()[:120] or None)
+    for key, value in values.items():
+        setattr(food, key, round(value, 1))
+    food.edited_at = utc_now()
+    db.session.commit()
+    return nutrition_redirect(client_id, msg="Food updated.", logged_for=nutrition_date)
+
+
+@app.route("/client/<int:client_id>/nutrition/foods/<int:food_id>/delete", methods=["POST"])
+@login_required
+def delete_food_item(client_id, food_id):
+    food = get_managed_food_or_403(client_id, food_id)
+    nutrition_date = parse_iso_date(request.form.get("nutrition_date")) or local_today()
+    # Soft delete: diary entries keep their own copy of the macros and still reference the food.
+    food.deleted_at = utc_now()
+    db.session.commit()
+    return nutrition_redirect(client_id, msg="Food removed from the library.", logged_for=nutrition_date)
+
+
 @app.route("/client/<int:client_id>/nutrition/search", methods=["POST"])
 @login_required
 def search_food_sources(client_id):
@@ -4828,6 +4898,10 @@ def import_food_search_result(client_id):
         .filter_by(source=item["source"], source_ref=item.get("source_ref") or None)
         .first()
     )
+    if existing and existing.deleted_at:
+        existing.deleted_at = None
+        db.session.commit()
+        return nutrition_redirect(client.id, msg="Food imported into the shared library.", logged_for=logged_for)
     if existing:
         return nutrition_redirect(client.id, msg="That food is already in the library.", logged_for=logged_for)
 
@@ -4866,6 +4940,7 @@ def add_food_log_entry(client_id):
                     item for item in (
                         FoodItem.query
                         .filter(or_(FoodItem.client_id.is_(None), FoodItem.client_id == client.id))
+                        .filter(FoodItem.deleted_at.is_(None))
                         .order_by(FoodItem.name.asc(), FoodItem.brand.asc(), FoodItem.id.asc())
                         .all()
                     )
@@ -4924,6 +4999,7 @@ def add_food_log_entry_ajax(client_id):
                     item for item in (
                         FoodItem.query
                         .filter(or_(FoodItem.client_id.is_(None), FoodItem.client_id == client.id))
+                        .filter(FoodItem.deleted_at.is_(None))
                         .order_by(FoodItem.name.asc(), FoodItem.brand.asc(), FoodItem.id.asc())
                         .all()
                     )
@@ -5840,13 +5916,13 @@ def build_inbox():
     return rows
 
 
-def notify_client_of_message(client: Client, body: str):
-    """Push the message to the client's phones. Returns what happened so the coach can see it."""
+def push_message_to(subscriptions, client: Client, title: str, body: str):
+    """Send a chat message notification to the given devices. Returns what happened."""
     result = {"configured": push_notifications_configured(), "devices": 0, "sent": 0, "error": None}
     if not result["configured"]:
         return result
     payload = {
-        "title": app.config["COACH_NAME"] or app.config["APP_NAME"],
+        "title": title,
         "body": body if len(body) <= 140 else body[:137] + "...",
         "icon": "/static/images/barbell.png",
         "badge": "/static/images/barbell.png",
@@ -5854,7 +5930,6 @@ def notify_client_of_message(client: Client, body: str):
         "tag": f"message-{client.id}",
     }
     changed = False
-    subscriptions = PushSubscription.query.filter_by(client_id=client.id, is_active=True).all()
     result["devices"] = len(subscriptions)
     for subscription in subscriptions:
         try:
@@ -5874,6 +5949,25 @@ def notify_client_of_message(client: Client, body: str):
     if changed:
         db.session.commit()
     return result
+
+
+def notify_client_of_message(client: Client, body: str):
+    """Push the coach's message to the client's phones, so the coach can see what happened."""
+    subscriptions = PushSubscription.query.filter_by(client_id=client.id, is_active=True).all()
+    return push_message_to(subscriptions, client, app.config["COACH_NAME"] or app.config["APP_NAME"], body)
+
+
+def notify_admin_of_message(client: Client, body: str):
+    """Push a client's message to the coach's devices."""
+    admin_ids = [u.id for u in User.query.filter_by(role="admin").all()]
+    if not admin_ids:
+        return None
+    subscriptions = (
+        PushSubscription.query
+        .filter(PushSubscription.user_id.in_(admin_ids), PushSubscription.is_active.is_(True))
+        .all()
+    )
+    return push_message_to(subscriptions, client, client.name, body)
 
 
 @app.route("/messages")
@@ -5930,7 +6024,14 @@ def send_message(client_id):
     message = Message(client_id=client.id, sender_role=viewer_role(), body=body)
     db.session.add(message)
     db.session.commit()
-    push = notify_client_of_message(client, body) if is_admin() else None
+    if is_admin():
+        push = notify_client_of_message(client, body)
+    else:
+        push = None
+        try:
+            notify_admin_of_message(client, body)
+        except Exception as exc:  # the message is saved; a push failure must not break sending
+            app.logger.warning("admin message push failed client=%s error=%s", client.id, exc)
     if wants_json:
         return jsonify({"ok": True, "message": serialize_message(message), "push": push})
     return redirect(url_for("message_thread", client_id=client.id))
@@ -5981,7 +6082,7 @@ def push_public_key():
 @login_required
 def push_subscribe():
     user = current_user()
-    if not user or user.role != "client" or not user.client_id:
+    if not user or not (user.role == "admin" or (user.role == "client" and user.client_id)):
         return jsonify({"ok": False, "error": t("Only client accounts can enable payment reminders.")}), 403
     if not push_notifications_configured():
         return jsonify({"ok": False, "error": t("Push notifications are not configured yet.")}), 400
@@ -6000,7 +6101,8 @@ def push_subscribe():
         db.session.add(subscription)
 
     subscription.user_id = user.id
-    subscription.client_id = user.client_id
+    # The coach's devices carry no client, so client reminders never reach them.
+    subscription.client_id = None if user.role == "admin" else user.client_id
     subscription.p256dh = p256dh
     subscription.auth = auth
     subscription.user_agent = (request.headers.get("User-Agent") or "")[:300]

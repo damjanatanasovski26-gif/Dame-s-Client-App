@@ -545,6 +545,26 @@ PT = {
     "Login deactivated": "Acesso desativado",
     "Never logged in": "Nunca acessou",
 
+    # Food library edits, food details, coach notifications
+    "Notifications on this phone": "Notificações neste celular",
+    "Get a notification when a client sends you a message.": "Receba uma notificação quando um cliente enviar uma mensagem.",
+    "Turn on notifications": "Ativar notificações",
+    "On for this phone. You'll be notified about new client messages.": "Ativado neste celular. Você será avisado sobre novas mensagens de clientes.",
+    "This browser can't show notifications. On iPhone, install the app first.": "Este navegador não mostra notificações. No iPhone, instale o app primeiro.",
+    "Notifications aren't set up on the server yet. Add the VAPID keys in Railway.": "As notificações ainda não estão configuradas no servidor. Adicione as chaves VAPID no Railway.",
+    "Tap Allow when your phone asks, to turn notifications on.": "Toque em Permitir quando o celular perguntar, para ativar as notificações.",
+    "Couldn't change notifications. Try again.": "Não foi possível alterar as notificações. Tente novamente.",
+    "Food details": "Detalhes do alimento",
+    "Per 100 g": "Por 100 g",
+    "Calories from protein {p}% · carbs {c}% · fat {f}%": "Calorias de proteína {p}% · carboidratos {c}% · gordura {f}%",
+    "Edit food": "Editar alimento",
+    "Values per 100 g. Foods already in the diary keep the amounts they were logged with.": "Valores por 100 g. Alimentos já no diário mantêm os valores com que foram registrados.",
+    "Save changes": "Salvar alterações",
+    "Remove from food list": "Remover da lista de alimentos",
+    "Remove this food from the food list? Entries already in the diary stay.": "Remover este alimento da lista? Os registros no diário continuam.",
+    "Food updated.": "Alimento atualizado.",
+    "Food removed from the library.": "Alimento removido da lista.",
+
     # Months and weekdays
     "January": "Janeiro", "February": "Fevereiro", "March": "Março", "April": "Abril",
     "May": "Maio", "June": "Junho", "July": "Julho", "August": "Agosto",

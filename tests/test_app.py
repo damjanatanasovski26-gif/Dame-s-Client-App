@@ -1238,5 +1238,103 @@ class TrainerAppTests(unittest.TestCase):
             seed_reference_foods()
             self.assertIsNotNone(FoodItem.query.filter_by(source_ref="retired-slug").first())
 
+    def test_coach_can_enable_notifications_and_gets_client_messages(self):
+        client_id = self._create_client(name="Pinger")
+        self._create_user("admin", "admin123", role="admin")
+        self._create_user("pinger_user", "pass123", client_id=client_id)
+        keys = {"PUSH_VAPID_PUBLIC_KEY": "pub", "PUSH_VAPID_PRIVATE_KEY": "priv", "PUSH_VAPID_SUBJECT": "mailto:x@example.com"}
+        sub = {"endpoint": "https://push.example/coach", "keys": {"p256dh": "p", "auth": "a"}}
+        with patch.dict(app.config, keys), patch("app.send_push_subscription") as send:
+            self._login("admin", "admin123")
+            self.assertIn(b"Turn on notifications", self.client.get("/settings").data)
+            resp = self.client.post("/push/subscribe", json=sub)
+            self.assertEqual(resp.status_code, 200, resp.data)
+            with app.app_context():
+                saved = PushSubscription.query.filter_by(endpoint=sub["endpoint"]).one()
+                self.assertIsNone(saved.client_id)
+            self.client.get("/logout")
+
+            self._login("pinger_user", "pass123")
+            resp = self.client.post(f"/messages/{client_id}/send", data={"body": "Hi coach"}, headers={"X-Requested-With": "XMLHttpRequest"})
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(send.call_count, 1)
+            subscription, payload = send.call_args.args
+            self.assertEqual(subscription.endpoint, sub["endpoint"])
+            self.assertEqual(payload["title"], "Pinger")
+            self.assertEqual(payload["url"], f"/messages/{client_id}")
+
+    def test_coach_can_edit_and_remove_library_foods(self):
+        client_id = self._create_client(name="Eater")
+        self._create_user("admin", "admin123", role="admin")
+        with app.app_context():
+            seed_reference_foods()
+            food = FoodItem.query.filter_by(source="seed").first()
+            food_id, slug = food.id, food.source_ref
+            db.session.add(FoodLogEntry(client_id=client_id, food_id=food_id, quantity_grams=150, food_name=food.name,
+                                        calories=99, logged_for=date(2026, 3, 21)))
+            db.session.commit()
+
+        self._login("admin", "admin123")
+        resp = self.client.post(f"/client/{client_id}/nutrition/foods/{food_id}/edit", data={
+            "name": "Coach Oats", "brand": "", "calories_per_100g": "380",
+            "protein_per_100g": "13", "carbs_per_100g": "60", "fat_per_100g": "7",
+        })
+        self.assertEqual(resp.status_code, 302)
+        with app.app_context():
+            seed_reference_foods()  # runs on every profile load; must not undo the edit
+            food = db.session.get(FoodItem, food_id)
+            self.assertEqual((food.name, food.calories_per_100g, food.brand), ("Coach Oats", 380, None))
+            # Past diary entries keep the amounts they were logged with.
+            self.assertEqual(FoodLogEntry.query.filter_by(food_id=food_id).one().calories, 99)
+
+        self.assertIn(b"Coach Oats", self.client.get(f"/client/{client_id}?tab=nutrition").data)
+        self.client.post(f"/client/{client_id}/nutrition/foods/{food_id}/delete")
+        with app.app_context():
+            seed_reference_foods()
+            self.assertEqual(FoodItem.query.filter_by(source="seed", source_ref=slug).count(), 1)
+            self.assertIsNotNone(db.session.get(FoodItem, food_id).deleted_at)
+            self.assertEqual(FoodLogEntry.query.filter_by(food_id=food_id).count(), 1)
+        page = self.client.get(f"/client/{client_id}?tab=nutrition&nutrition_date=2026-03-21").data
+        self.assertNotIn(f'data-id="{food_id}"'.encode(), page)
+        self.assertIn(b"data-log-detail", page)  # the logged entry is still in the diary
+
+    def test_client_can_only_edit_their_own_foods(self):
+        client_id = self._create_client(name="Own")
+        other_id = self._create_client(name="Other")
+        self._create_user("own_user", "pass123", client_id=client_id)
+        with app.app_context():
+            shared = FoodItem(name="Shared Rice", calories_per_100g=130)
+            mine = FoodItem(client_id=client_id, name="My Shake", calories_per_100g=90)
+            theirs = FoodItem(client_id=other_id, name="Their Bar", calories_per_100g=400)
+            db.session.add_all([shared, mine, theirs])
+            db.session.commit()
+            ids = (shared.id, mine.id, theirs.id)
+        self._login("own_user", "pass123")
+        data = {"name": "X", "calories_per_100g": "1", "protein_per_100g": "0", "carbs_per_100g": "0", "fat_per_100g": "0"}
+        self.assertEqual(self.client.post(f"/client/{client_id}/nutrition/foods/{ids[0]}/edit", data=data).status_code, 403)
+        self.assertEqual(self.client.post(f"/client/{client_id}/nutrition/foods/{ids[2]}/delete").status_code, 403)
+        self.assertEqual(self.client.post(f"/client/{other_id}/nutrition/foods/{ids[2]}/delete").status_code, 403)
+        self.assertEqual(self.client.post(f"/client/{client_id}/nutrition/foods/{ids[1]}/edit", data=data).status_code, 302)
+        with app.app_context():
+            self.assertEqual(db.session.get(FoodItem, ids[1]).name, "X")
+            self.assertEqual(db.session.get(FoodItem, ids[0]).name, "Shared Rice")
+
+    def test_logged_food_row_carries_its_macros(self):
+        client_id = self._create_client(name="Details")
+        self._create_user("details_user", "pass123", client_id=client_id)
+        with app.app_context():
+            food = FoodItem(client_id=client_id, name="Chicken", calories_per_100g=165, protein_per_100g=31, fat_per_100g=3.6)
+            db.session.add(food)
+            db.session.flush()
+            db.session.add(FoodLogEntry(client_id=client_id, food_id=food.id, quantity_grams=200, food_name="Chicken",
+                                        meal_type="lunch", calories=330, protein=62, carbs=0, fat=7.2,
+                                        logged_for=date(2026, 3, 21)))
+            db.session.commit()
+        self._login("details_user", "pass123")
+        page = self.client.get(f"/client/{client_id}?tab=nutrition&nutrition_date=2026-03-21").data.decode()
+        self.assertIn('data-meal="lunch" data-name="Chicken" data-grams="200.0"', page)
+        self.assertIn('data-kcal="330.0" data-protein="62.0" data-carbs="0.0" data-fat="7.2"', page)
+        self.assertIn('id="foodDetailSheet"', page)
+
 if __name__ == "__main__":
     unittest.main()

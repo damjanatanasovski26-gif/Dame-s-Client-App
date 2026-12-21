@@ -1,0 +1,143 @@
+{# Turn push notifications on/off for this device. Used on the client "Me" tab and the coach's settings. #}
+{% from "ui.html" import icon, button %}
+{# Set push_for_coach before including: true on the coach's settings page. #}
+<section class="ui-card" aria-labelledby="remindersTitle">
+  <div class="ui-row" style="padding:0">
+    <span class="ui-section__icon">{{ icon("bell") }}</span>
+    <div class="ui-row__main">
+      <span class="ui-row__title" id="remindersTitle">{{ t("Notifications on this phone") if push_for_coach else t("Reminders on this phone") }}</span>
+      <span class="ui-row__sub" id="pushReminderStatus">{{ t("Get a notification when a client sends you a message.") if push_for_coach else t("Payment due dates and a daily weigh-in reminder.") }}</span>
+    </div>
+  </div>
+  <div class="ui-btnrow">
+    {{ button(t("Turn on notifications") if push_for_coach else t("Turn on reminders"), icon_name="bell", attrs='id="pushReminderEnable" data-csrf="' ~ csrf_token() ~ '"') }}
+    {{ button(t("Turn off"), variant="secondary", attrs='id="pushReminderDisable" hidden') }}
+  </div>
+</section>
+
+<script>
+  (function () {
+    const enableBtn = document.getElementById("pushReminderEnable");
+    const disableBtn = document.getElementById("pushReminderDisable");
+    const statusEl = document.getElementById("pushReminderStatus");
+    if (!enableBtn || !disableBtn || !statusEl) return;
+    const csrfToken = enableBtn.dataset.csrf || "";
+    {% if push_for_coach %}
+    const text = {{ {
+      "on": t("On for this phone. You'll be notified about new client messages."),
+      "off": t("Get a notification when a client sends you a message."),
+      "unsupported": t("This browser can't show notifications. On iPhone, install the app first."),
+      "preparing": t("Turning on…"),
+      "not_configured": t("Notifications aren't set up on the server yet. Add the VAPID keys in Railway."),
+      "denied": t("Notifications are blocked. Allow them in your phone settings."),
+      "dismissed": t("Tap Allow when your phone asks, to turn notifications on."),
+      "failed": t("Couldn't change notifications. Try again."),
+    }|tojson }};
+    {% else %}
+    const text = {{ {
+      "on": t("On for this phone. You'll get payment and weigh-in reminders."),
+      "off": t("Payment due dates and a daily weigh-in reminder."),
+      "unsupported": t("This browser can't show reminders. On iPhone, install the app first."),
+      "preparing": t("Turning on…"),
+      "not_configured": t("Reminders aren't set up on the server yet. Ask your coach."),
+      "denied": t("Notifications are blocked. Allow them in your phone settings."),
+      "dismissed": t("Tap Allow when your phone asks, to turn reminders on."),
+      "failed": t("Couldn't change reminders. Try again."),
+    }|tojson }};
+    {% endif %}
+
+    function setEnabledUi(enabled) {
+      enableBtn.hidden = enabled;
+      disableBtn.hidden = !enabled;
+      statusEl.textContent = enabled ? text.on : text.off;
+    }
+    function urlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - base64String.length % 4) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const raw = window.atob(base64);
+      const out = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+      return out;
+    }
+    async function postJson(url, body) {
+      const resp = await fetch(url, {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify(body || {})
+      });
+      const data = await resp.json().catch(function () { return {}; });
+      if (!resp.ok || data.ok === false) throw new Error(data.error || text.failed);
+      return data;
+    }
+    async function getRegistration() {
+      await navigator.serviceWorker.register("{{ url_for('pwa_service_worker') }}");
+      return navigator.serviceWorker.ready;
+    }
+    async function refreshState() {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+        enableBtn.disabled = true;
+        statusEl.textContent = text.unsupported;
+        return;
+      }
+      const registration = await getRegistration();
+      const subscription = await registration.pushManager.getSubscription();
+      setEnabledUi(Boolean(subscription));
+      // Keep the server in step: a phone can hold a subscription the server never saved
+      // (or saved under another login on this phone).
+      if (subscription) postJson("{{ url_for('push_subscribe') }}", subscription.toJSON()).catch(function () {});
+    }
+    function askPermission() {
+      // Must run synchronously inside the tap: phones (iOS especially) only honour a
+      // permission request made directly from the user gesture, not after a network call.
+      // Older Safari also only supports the callback form, so accept either.
+      return new Promise(function (resolve) {
+        if (Notification.permission === "granted") { resolve("granted"); return; }
+        const maybe = Notification.requestPermission(resolve);
+        if (maybe && typeof maybe.then === "function") maybe.then(resolve, function () { resolve(Notification.permission); });
+      });
+    }
+
+    enableBtn.addEventListener("click", async function () {
+      const permissionPromise = askPermission();
+      try {
+        enableBtn.disabled = true;
+        statusEl.textContent = text.preparing;
+        const answer = await permissionPromise;
+        // Trust the browser's recorded state too; some versions resolve with a stale value.
+        const permission = Notification.permission === "granted" ? "granted" : answer;
+        if (permission !== "granted") throw new Error(permission === "denied" ? text.denied : text.dismissed);
+        const keyResp = await fetch("{{ url_for('push_public_key') }}", { credentials: "same-origin", cache: "no-store" });
+        const keyData = await keyResp.json();
+        if (!keyData.enabled || !keyData.publicKey) throw new Error(text.not_configured);
+        const registration = await getRegistration();
+        const subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyData.publicKey)
+        });
+        await postJson("{{ url_for('push_subscribe') }}", subscription.toJSON());
+        setEnabledUi(true);
+      } catch (err) {
+        statusEl.textContent = err.message || text.failed;
+      } finally {
+        enableBtn.disabled = false;
+      }
+    });
+    disableBtn.addEventListener("click", async function () {
+      try {
+        disableBtn.disabled = true;
+        const registration = await getRegistration();
+        const subscription = await registration.pushManager.getSubscription();
+        if (subscription) {
+          await postJson("{{ url_for('push_unsubscribe') }}", { endpoint: subscription.endpoint });
+          await subscription.unsubscribe();
+        }
+        setEnabledUi(false);
+      } catch (err) {
+        statusEl.textContent = err.message || text.failed;
+      } finally {
+        disableBtn.disabled = false;
+      }
+    });
+    refreshState().catch(function () { statusEl.textContent = text.off; });
+  })();
+</script>

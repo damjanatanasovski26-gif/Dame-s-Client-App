@@ -53,8 +53,13 @@
           {% if sec %}
             {% for item in sec["items"] %}
               <div class="ui-row">
-                <div class="ui-row__main"><span class="ui-row__title">{{ item.food_name }}</span><span class="ui-row__sub">{{ item.quantity_grams }} g</span></div>
-                <span class="num" style="font-size:16px">{{ item.calories|round|int }} kcal</span>
+                <button type="button" class="ui-logitem" data-log-detail
+                  data-meal="{{ meal_key }}" data-name="{{ item.food_name }}" data-grams="{{ item.quantity_grams }}"
+                  data-kcal="{{ item.calories }}" data-protein="{{ item.protein }}" data-carbs="{{ item.carbs }}" data-fat="{{ item.fat }}"
+                  data-note="{{ item.note or '' }}" aria-label="{{ t('Details') }}: {{ item.food_name }}">
+                  <span class="ui-row__main"><span class="ui-row__title">{{ item.food_name }}</span><span class="ui-row__sub">{{ item.quantity_grams }} g</span></span>
+                  <span class="num" style="font-size:16px">{{ item.calories|round|int }} kcal</span>
+                </button>
                 <form action="{{ url_for('delete_food_log_entry', client_id=client.id, log_id=item.id) }}" method="POST" data-ds-confirm="{{ t('Remove this food from the diary?') }}">
                   {{ csrf() }}
                   <button type="submit" class="ui-meal__del" aria-label="{{ t('Delete') }}">{{ icon("close", 16) }}</button>
@@ -97,17 +102,24 @@
     <div class="ui-rows ui-foodlist" id="foodList">
       {% for food in foods %}
         {% set usage = food_usage_stats.get(food.id, {}) %}
-        <button type="button" class="ui-row" data-food
+        {% set can_edit_food = is_admin or food.client_id %}
+        <div class="ui-row" data-food
           data-id="{{ food.id }}" data-name="{{ food.name }}{% if food.brand %} - {{ food.brand }}{% endif %}"
           data-custom="{{ 1 if food.client_id else 0 }}" data-frequency="{{ usage.get('count', 0) }}" data-recent="{{ usage.get('last_used', '') }}"
           data-search="{{ (food.name ~ ' ' ~ (food.brand or ''))|lower }}"
+          data-food-name="{{ food.name }}" data-brand="{{ food.brand or '' }}"
           data-kcal="{{ food.calories_per_100g }}" data-protein="{{ food.protein_per_100g }}" data-carbs="{{ food.carbs_per_100g }}" data-fat="{{ food.fat_per_100g }}">
-          <span class="ui-row__main">
-            <span class="ui-row__title">{{ food.name }}{% if food.brand %}<span class="ui-muted">, {{ food.brand }}</span>{% endif %}</span>
-            <span class="ui-row__sub">{{ food.calories_per_100g|round|int }} kcal · P {{ food.protein_per_100g|round(1) }} · C {{ food.carbs_per_100g|round(1) }} · F {{ food.fat_per_100g|round(1) }} / 100 g</span>
-          </span>
-          {% if food.client_id %}<span class="ui-pill ui-pill--plain">{{ t("Mine") }}</span>{% endif %}
-        </button>
+          <button type="button" class="ui-foodpick" data-food-pick>
+            <span class="ui-row__main">
+              <span class="ui-row__title">{{ food.name }}{% if food.brand %}<span class="ui-muted">, {{ food.brand }}</span>{% endif %}</span>
+              <span class="ui-row__sub">{{ food.calories_per_100g|round|int }} kcal · P {{ food.protein_per_100g|round(1) }} · C {{ food.carbs_per_100g|round(1) }} · F {{ food.fat_per_100g|round(1) }} / 100 g</span>
+            </span>
+            {% if food.client_id %}<span class="ui-pill ui-pill--plain">{{ t("Mine") }}</span>{% endif %}
+          </button>
+          {% if can_edit_food %}
+            <button type="button" class="ui-meal__del" data-food-edit aria-label="{{ t('Edit food') }}: {{ food.name }}">{{ icon("edit", 16) }}</button>
+          {% endif %}
+        </div>
       {% endfor %}
     </div>
     <div class="ui-empty" id="foodEmpty" hidden>
@@ -193,6 +205,57 @@
   </form>
 {% endcall %}
 
+{# ---------- Logged food details ---------- #}
+{% call sheet("foodDetailSheet", t("Food details")) %}
+  <div class="ui-form">
+    <div>
+      <p class="ui-row__title" id="detailName"></p>
+      <span class="ui-row__sub" id="detailSub"></span>
+    </div>
+    <div class="ui-macro-preview">
+      <div><b class="num" id="detailKcal">0</b><span>kcal</span></div>
+      <div><b class="num" id="detailP">0</b><span>{{ t("Protein") }} (g)</span></div>
+      <div><b class="num" id="detailC">0</b><span>{{ t("Carbs") }} (g)</span></div>
+      <div><b class="num" id="detailF">0</b><span>{{ t("Fat") }} (g)</span></div>
+    </div>
+    <div class="ui-macro-split" id="detailSplit" aria-hidden="true"><i class="ui-bar--protein"></i><i class="ui-bar--carbs"></i><i class="ui-bar--fat"></i></div>
+    <span class="ui-row__sub" id="detailSplitText"></span>
+    <span class="ui-row__sub" id="detailPer100"></span>
+    <p class="ui-field__hint" id="detailNote" hidden></p>
+  </div>
+{% endcall %}
+
+{# ---------- Edit / remove a library food ---------- #}
+{% call sheet("foodEditSheet", t("Edit food")) %}
+  <form class="ui-form" id="foodEditForm" action="#" method="POST" autocomplete="off">
+    {{ csrf() }}
+    <input type="hidden" name="nutrition_date" value="{{ nutrition_date.isoformat() }}">
+    <p class="ui-field__hint">{{ t("Values per 100 g. Foods already in the diary keep the amounts they were logged with.") }}</p>
+    <div class="ui-field">
+      <label class="ui-field__label" for="editFoodName">{{ t("Name") }}</label>
+      <input class="ui-input" id="editFoodName" name="name" maxlength="120" required>
+    </div>
+    <div class="ui-field">
+      <label class="ui-field__label" for="editFoodBrand">{{ t("Brand") }}</label>
+      <input class="ui-input" id="editFoodBrand" name="brand" maxlength="120" placeholder="{{ t('Optional') }}">
+    </div>
+    <div class="ui-fields-2">
+      {% for key, label, unit in (("calories_per_100g", t("Calories"), "kcal"), ("protein_per_100g", t("Protein"), "g"), ("carbs_per_100g", t("Carbs"), "g"), ("fat_per_100g", t("Fat"), "g")) %}
+        <div class="ui-field">
+          <label class="ui-field__label" for="edit_{{ key }}">{{ label }} ({{ unit }})</label>
+          <input class="ui-input" id="edit_{{ key }}" type="number" name="{{ key }}" min="0" step="0.1" inputmode="decimal" required>
+        </div>
+      {% endfor %}
+    </div>
+    {{ button(t("Save changes"), type="submit", block=True) }}
+  </form>
+  <form id="foodDeleteForm" action="#" method="POST" data-ds-confirm="{{ t('Remove this food from the food list? Entries already in the diary stay.') }}">
+    {{ csrf() }}
+    <input type="hidden" name="nutrition_date" value="{{ nutrition_date.isoformat() }}">
+    {{ button(t("Remove from food list"), type="submit", variant="secondary", block=True, icon_name="trash") }}
+  </form>
+{% endcall %}
+
 {# ---------- Calorie target ---------- #}
 {% call sheet("targetSheet", t("Daily calories"), (None if is_admin else t("This sets the size of your rings. You can change it later with your coach."))) %}
   <form class="ui-form" action="{{ url_for('update_calorie_target', client_id=client.id) }}" method="POST">
@@ -231,11 +294,16 @@
       "grams_needed": t("Enter the grams to log it now."),
       "empty": {"all": t("No food matches your search."), "recent": t("Foods you log will show up here."), "frequent": t("Foods you log often will show up here."), "custom": t("Foods you add yourself show up here.")},
       "failed": t("Something went wrong. Try again."),
+      "details": t("Details"),
+      "per100": t("Per 100 g"),
+      "split": t("Calories from protein {p}% · carbs {c}% · fat {f}%"),
     }|tojson }};
     const csrfToken = {{ csrf_token()|tojson }};
     const deleteUrl = {{ url_for('delete_food_log_entry', client_id=client.id, log_id=999999999)|tojson }};
     const summaryUrl = {{ url_for('nutrition_day_summary_ajax', client_id=client.id)|tojson }};
     const logAjaxUrl = {{ url_for('add_food_log_entry_ajax', client_id=client.id)|tojson }};
+    const editFoodUrl = {{ url_for('edit_food_item', client_id=client.id, food_id=999999999)|tojson }};
+    const deleteFoodUrl = {{ url_for('delete_food_item', client_id=client.id, food_id=999999999)|tojson }};
     const months = {{ [month_name(1)[:3], month_name(2)[:3], month_name(3)[:3], month_name(4)[:3], month_name(5)[:3], month_name(6)[:3], month_name(7)[:3], month_name(8)[:3], month_name(9)[:3], month_name(10)[:3], month_name(11)[:3], month_name(12)[:3]]|tojson }};
     const days = {{ [t("Monday"), t("Tuesday"), t("Wednesday"), t("Thursday"), t("Friday"), t("Saturday"), t("Sunday")]|tojson }};
     const todayIso = {{ nutrition_today.isoformat()|tojson }};
@@ -320,12 +388,21 @@
         (meal ? meal.items : []).forEach(function (item) {
           const row = document.createElement("div");
           row.className = "ui-row";
-          const main = document.createElement("div");
+          const detail = document.createElement("button");
+          detail.type = "button"; detail.className = "ui-logitem";
+          detail.setAttribute("data-log-detail", "");
+          detail.setAttribute("aria-label", T.details + ": " + item.food_name);
+          Object.assign(detail.dataset, {
+            meal: card.dataset.mealSection, name: item.food_name, grams: item.quantity_grams,
+            kcal: item.calories, protein: item.protein, carbs: item.carbs, fat: item.fat, note: item.note || ""
+          });
+          const main = document.createElement("span");
           main.className = "ui-row__main";
           const name = document.createElement("span"); name.className = "ui-row__title"; name.textContent = item.food_name;
           const grams = document.createElement("span"); grams.className = "ui-row__sub"; grams.textContent = item.quantity_grams + " g";
           main.append(name, grams);
           const kcal = document.createElement("span"); kcal.className = "num"; kcal.style.fontSize = "16px"; kcal.textContent = fmtInt(item.calories) + " kcal";
+          detail.append(main, kcal);
           const form = document.createElement("form");
           form.method = "POST"; form.action = deleteUrl.replace("999999999", item.id);
           form.setAttribute("data-ds-confirm", T.remove);
@@ -333,7 +410,7 @@
           const btn = document.createElement("button"); btn.type = "submit"; btn.className = "ui-meal__del"; btn.setAttribute("aria-label", T.delete);
           btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
           form.append(tok, btn);
-          row.append(main, kcal, form);
+          row.append(detail, form);
           list.appendChild(row);
         });
       });
@@ -365,6 +442,36 @@
           })
           .catch(function (e) { toast(e.message, "bad"); });
       });
+    });
+
+    // ----- Logged food details -----
+    root.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-log-detail]");
+      if (!btn) return;
+      const d = btn.dataset;
+      const g = Number(d.grams) || 0;
+      const kcal = Number(d.kcal) || 0, p = Number(d.protein) || 0, c = Number(d.carbs) || 0, f = Number(d.fat) || 0;
+      document.getElementById("detailName").textContent = d.name;
+      document.getElementById("detailSub").textContent = r1(g) + " g · " + (T.meals[d.meal] || "");
+      document.getElementById("detailKcal").textContent = fmtInt(kcal);
+      document.getElementById("detailP").textContent = r1(p);
+      document.getElementById("detailC").textContent = r1(c);
+      document.getElementById("detailF").textContent = r1(f);
+      const parts = [p * 4, c * 4, f * 9];
+      const sum = parts[0] + parts[1] + parts[2];
+      const pct = parts.map(function (x) { return sum ? Math.round(x / sum * 100) : 0; });
+      const split = document.getElementById("detailSplit");
+      split.hidden = !sum;
+      split.querySelectorAll("i").forEach(function (el, i) { el.style.flexGrow = String(pct[i]); });
+      document.getElementById("detailSplitText").textContent = sum ? T.split.replace("{p}", pct[0]).replace("{c}", pct[1]).replace("{f}", pct[2]) : "";
+      const per = g ? 100 / g : 0;
+      document.getElementById("detailPer100").textContent = g
+        ? T.per100 + ": " + fmtInt(kcal * per) + " kcal · P " + r1(p * per) + " · C " + r1(c * per) + " · F " + r1(f * per)
+        : "";
+      const note = document.getElementById("detailNote");
+      note.textContent = d.note || "";
+      note.hidden = !d.note;
+      open("foodDetailSheet");
     });
 
     // ----- Food picker -----
@@ -424,7 +531,21 @@
     }
     grams.addEventListener("input", preview);
     rows.forEach(function (row) {
-      row.addEventListener("click", function () {
+      const editBtn = row.querySelector("[data-food-edit]");
+      if (editBtn) editBtn.addEventListener("click", function () {
+        const form = document.getElementById("foodEditForm");
+        form.action = editFoodUrl.replace("999999999", row.dataset.id);
+        document.getElementById("foodDeleteForm").action = deleteFoodUrl.replace("999999999", row.dataset.id);
+        form.elements.name.value = row.dataset.foodName;
+        form.elements.brand.value = row.dataset.brand;
+        form.elements.calories_per_100g.value = row.dataset.kcal;
+        form.elements.protein_per_100g.value = row.dataset.protein;
+        form.elements.carbs_per_100g.value = row.dataset.carbs;
+        form.elements.fat_per_100g.value = row.dataset.fat;
+        close("foodPickSheet");
+        open("foodEditSheet");
+      });
+      row.querySelector("[data-food-pick]").addEventListener("click", function () {
         selected = { kcal: Number(row.dataset.kcal), p: Number(row.dataset.protein), c: Number(row.dataset.carbs), f: Number(row.dataset.fat) };
         document.getElementById("logFoodId").value = row.dataset.id;
         document.getElementById("logFoodName").value = row.dataset.name;

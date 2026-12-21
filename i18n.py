@@ -560,6 +560,26 @@ MK = {
     "September": "Септември", "October": "Октомври", "November": "Ноември", "December": "Декември",
     "Monday": "Понеделник", "Tuesday": "Вторник", "Wednesday": "Среда", "Thursday": "Четврток",
     "Friday": "Петок", "Saturday": "Сабота", "Sunday": "Недела",
+
+    # Food library edits, food details, coach notifications
+    "Notifications on this phone": "Известувања на овој телефон",
+    "Get a notification when a client sends you a message.": "Добијте известување кога клиент ќе ви испрати порака.",
+    "Turn on notifications": "Вклучи известувања",
+    "On for this phone. You'll be notified about new client messages.": "Вклучено за овој телефон. Ќе добивате известувања за нови пораки од клиенти.",
+    "This browser can't show notifications. On iPhone, install the app first.": "Овој прелистувач не може да прикажува известувања. На iPhone, прво инсталирајте ја апликацијата.",
+    "Notifications aren't set up on the server yet. Add the VAPID keys in Railway.": "Известувањата сè уште не се поставени на серверот. Додајте ги VAPID клучевите во Railway.",
+    "Tap Allow when your phone asks, to turn notifications on.": "Допрете Дозволи кога телефонот ќе праша, за да ги вклучите известувањата.",
+    "Couldn't change notifications. Try again.": "Известувањата не можеа да се променат. Обидете се повторно.",
+    "Food details": "Детали за храната",
+    "Per 100 g": "На 100 g",
+    "Calories from protein {p}% · carbs {c}% · fat {f}%": "Калории од протеини {p}% · јаглехидрати {c}% · масти {f}%",
+    "Edit food": "Измени храна",
+    "Values per 100 g. Foods already in the diary keep the amounts they were logged with.": "Вредности на 100 g. Храната веќе внесена во дневникот ги задржува вредностите со кои е внесена.",
+    "Save changes": "Зачувај промени",
+    "Remove from food list": "Отстрани од листата на храна",
+    "Remove this food from the food list? Entries already in the diary stay.": "Да се отстрани оваа храна од листата? Внесовите во дневникот остануваат.",
+    "Food updated.": "Храната е ажурирана.",
+    "Food removed from the library.": "Храната е отстранета од листата.",
 }
 
 from i18n_pt import PT  # noqa: E402  (kept in its own file; it is long)
