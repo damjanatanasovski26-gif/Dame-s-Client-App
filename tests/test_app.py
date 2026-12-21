@@ -1336,5 +1336,31 @@ class TrainerAppTests(unittest.TestCase):
         self.assertIn('data-kcal="330.0" data-protein="62.0" data-carbs="0.0" data-fat="7.2"', page)
         self.assertIn('id="foodDetailSheet"', page)
 
+    def test_import_source_name_is_hidden(self):
+        client_id = self._create_client(name="Hidden")
+        self._create_user("hidden_user", "pass123", client_id=client_id)
+        with app.app_context():
+            food = FoodItem(name="Ajvar", brand="CAPNUTRA Serbian FCDB", source="capnutra", source_ref="x1", calories_per_100g=120)
+            db.session.add(food)
+            db.session.flush()
+            db.session.add(FoodLogEntry(client_id=client_id, food_id=food.id, quantity_grams=50,
+                                        food_name="Ajvar (CAPNUTRA Serbian FCDB)", logged_for=date(2026, 3, 21)))
+            db.session.commit()
+            food_id = food.id
+        self._login("hidden_user", "pass123")
+        page = self.client.get(f"/client/{client_id}?tab=nutrition&nutrition_date=2026-03-21").data.decode()
+        self.assertIn("Ajvar", page)
+        self.assertNotIn("CAPNUTRA Serbian FCDB", page)
+        with app.app_context():
+            seed_reference_foods()
+        page = self.client.get(f"/client/{client_id}?tab=nutrition").data.decode()
+        self.assertIn("Banana", page)
+        self.assertNotIn("Shared Raw Ingredient", page)
+        self.client.post(f"/client/{client_id}/nutrition/logs/add", data={
+            "food_id": str(food_id), "meal_type": "lunch", "quantity_grams": "100", "logged_for": "2026-03-21"})
+        with app.app_context():
+            names = {e.food_name for e in FoodLogEntry.query.all()}
+            self.assertIn("Ajvar", names)
+
 if __name__ == "__main__":
     unittest.main()

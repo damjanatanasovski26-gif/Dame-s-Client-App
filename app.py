@@ -603,6 +603,15 @@ class FoodItem(db.Model):
     # Removed foods stay in the table (diary entries reference them) but leave the picker.
     deleted_at = db.Column(db.DateTime, nullable=True)
 
+    @property
+    def display_brand(self):
+        """The brand to show people: the import source's name is not a real brand."""
+        return None if self.brand in HIDDEN_FOOD_BRANDS else self.brand
+
+    @property
+    def display_label(self):
+        return self.name if not self.display_brand else f"{self.name} ({self.display_brand})"
+
 
 class FoodLogEntry(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -618,6 +627,16 @@ class FoodLogEntry(db.Model):
     fat = db.Column(db.Float, nullable=False, default=0)
     note = db.Column(db.String(200))
     created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+
+    @property
+    def display_name(self):
+        """Older entries were saved as "Name (CAPNUTRA Serbian FCDB)"; show just the name."""
+        name = self.food_name or ""
+        for brand in HIDDEN_FOOD_BRANDS:
+            suffix = f" ({brand})"
+            if name.endswith(suffix):
+                return name[: -len(suffix)]
+        return name
 
 
 class StrengthLogEntry(db.Model):
@@ -1240,6 +1259,8 @@ def normalize_food_search_text(value: str):
 
 CAPNUTRA_BASE_URL = "http://104.155.19.23/capnutra"
 CAPNUTRA_SOURCE_NAME = "CAPNUTRA Serbian FCDB"
+# Brands that only name the import source; hidden in the UI (the stored data keeps them).
+HIDDEN_FOOD_BRANDS = (CAPNUTRA_SOURCE_NAME, "Shared Raw Ingredient")
 CAPNUTRA_IMPORT_COMPONENTS = {
     "calories_per_100g": "",
     "protein_per_100g": "PROT",
@@ -2706,7 +2727,7 @@ def import_strength_export(client_id: int, uploaded_file, source_name: str):
 def serialize_food_log(log: FoodLogEntry):
     return {
         "id": log.id,
-        "food_name": log.food_name,
+        "food_name": log.display_name,
         "quantity_grams": log.quantity_grams,
         "calories": log.calories,
         "protein": log.protein,
@@ -4764,7 +4785,7 @@ def add_food_item(client_id):
             return nutrition_redirect(client.id, msg="Food saved to your library. Add a quantity to log it.", logged_for=nutrition_date, anchor="nutritionLogForm")
 
         factor = quantity_grams / 100
-        food_label = food.name if not food.brand else f"{food.name} ({food.brand})"
+        food_label = food.display_label
         log_entry = FoodLogEntry(
             client_id=client.id,
             food_id=food.id,
@@ -4962,7 +4983,7 @@ def add_food_log_entry(client_id):
         return nutrition_redirect(client.id, err=err, logged_for=logged_for)
 
     factor = quantity_grams / 100
-    food_label = food.name if not food.brand else f"{food.name} ({food.brand})"
+    food_label = food.display_label
     log_entry = FoodLogEntry(
         client_id=client.id,
         food_id=food.id,
@@ -5021,7 +5042,7 @@ def add_food_log_entry_ajax(client_id):
         return jsonify({"success": False, "error": err}), 400
 
     factor = quantity_grams / 100
-    food_label = food.name if not food.brand else f"{food.name} ({food.brand})"
+    food_label = food.display_label
     log_entry = FoodLogEntry(
         client_id=client.id,
         food_id=food.id,
