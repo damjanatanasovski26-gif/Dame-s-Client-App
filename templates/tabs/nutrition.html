@@ -33,7 +33,7 @@
     <div class="ui-card__head" style="align-items:center">
       <span class="ui-row__sub" id="nutriStatus">{{ t(ns.status) }}</span>
       {% if is_admin %}
-        <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-open="targetSheet">{{ icon("target") }}{{ t("Daily target") }}: <span class="nutrition-ring-goal">{{ client.daily_calorie_target or "–" }}</span></button>
+        <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-open="targetSheet">{{ icon("target") }}{{ t("Daily target") }}: <span class="nutrition-ring-goal">{{ "{:,}".format(client.daily_calorie_target) if client.daily_calorie_target else "–" }}</span></button>
       {% endif %}
     </div>
   </section>
@@ -261,7 +261,7 @@
   <form class="ui-form" action="{{ url_for('update_calorie_target', client_id=client.id) }}" method="POST">
     {{ csrf() }}
     <input type="hidden" name="nutrition_date" value="{{ nutrition_date.isoformat() }}">
-    <output class="num ui-target-out" id="targetOut" for="targetSlider">{{ client.daily_calorie_target or 2200 }} kcal</output>
+    <output class="num ui-target-out" id="targetOut" for="targetSlider">{{ "{:,}".format(client.daily_calorie_target or 2200) }} kcal</output>
     <input type="range" class="ui-range" name="daily_calorie_target" id="targetSlider" min="1200" max="5000" step="50" value="{{ client.daily_calorie_target or 2200 }}">
     {{ button(t("Save"), type="submit", block=True) }}
   </form>
@@ -624,7 +624,7 @@
     // ----- Target slider -----
     const slider = document.getElementById("targetSlider");
     const out = document.getElementById("targetOut");
-    if (slider && out) slider.addEventListener("input", function () { out.textContent = slider.value + " kcal"; });
+    if (slider && out) slider.addEventListener("input", function () { out.textContent = fmtInt(slider.value) + " kcal"; });
 
     filter();
     {% if not client.daily_calorie_target and not is_admin %}open("targetSheet");{% endif %}

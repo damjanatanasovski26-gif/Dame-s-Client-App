@@ -46,7 +46,7 @@
     {% block content %}{% endblock %}
     {% if not no_nav %}
       {% set active = nav or "" %}
-      <nav class="ui-nav" aria-label="Main">
+      <nav class="ui-nav" aria-label="{{ t('Main menu') }}">
         <div class="ui-nav__inner">
         {% if viewer_is_admin %}
           <a href="{{ url_for('index') }}" data-ds-nav class="{{ 'is-active' if active == 'home' }}"><span class="ui-nav__icon">{{ icon("home") }}</span>{{ t("Home") }}</a>

@@ -46,6 +46,14 @@
          class="{{ 'is-active' if tab == key }}"{% if tab == key %} aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
+  <script>
+    // The section row scrolls sideways; bring the open section into view.
+    (function () {
+      const nav = document.currentScript.previousElementSibling;
+      const active = nav && nav.querySelector(".is-active");
+      if (active) nav.scrollLeft = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2;
+    })();
+  </script>
 {% elif tab == "overview" %}
   {{ top(t("Hi {name}", name=first_name), eyebrow=weekday_name(today) ~ ", " ~ today.day ~ " " ~ month_name(today.month)) }}
 {% elif tab in ("stats", "me") %}

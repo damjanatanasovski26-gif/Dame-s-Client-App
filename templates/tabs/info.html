@@ -146,7 +146,7 @@
     <span class="ui-section__icon">{{ icon("clock") }}</span>
     <span class="ui-row__main">
       <span class="ui-row__title">{{ t("Session history") }}</span>
-      <span class="ui-row__sub">{{ t("{n} sessions logged", n=total_sessions) }}</span>
+      <span class="ui-row__sub">{{ tn("1 session logged", "{n} sessions logged", total_sessions) }}</span>
     </span>
     <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
   </summary>

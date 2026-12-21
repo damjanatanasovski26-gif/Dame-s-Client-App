@@ -314,6 +314,11 @@ def t(text, **kwargs):
     return i18n.translate(current_lang(), text, **kwargs)
 
 
+def tn(one: str, many: str, n, **kwargs):
+    """t() with a singular form: tn("1 photo", "{n} photos", n)."""
+    return t(one if n == 1 else many, n=n, **kwargs)
+
+
 def month_name(month: int):
     return t(i18n.MONTHS[month - 1])
 
@@ -344,6 +349,7 @@ def due_label(days_left: int):
 # Globals (not a context processor) so macros imported from ui.html can use them too.
 app.jinja_env.globals.update(
     t=t,
+    tn=tn,
     csrf_token=get_csrf_token,
     short_date=short_date,
     month_name=month_name,
@@ -2223,15 +2229,16 @@ def build_nutrition_summary(logs: list[FoodLogEntry], calorie_target: int | None
         percent = int(round(ratio * 100))
         ring_percent = max(0, min(percent, 100))
         remaining = round(goal - totals["calories"], 1)
+        # Translated here: the number is part of the sentence, so the template can't look it up.
         if ratio < 0.85:
             tone = "safe"
-            status = f"{remaining:.0f} kcal left"
+            status = t("{n} kcal left", n=f"{remaining:,.0f}")
         elif ratio <= 1:
             tone = "near"
-            status = f"{remaining:.0f} kcal left"
+            status = t("{n} kcal left", n=f"{remaining:,.0f}")
         else:
             tone = "over"
-            status = f"{abs(remaining):.0f} kcal over"
+            status = t("{n} kcal over", n=f"{abs(remaining):,.0f}")
     else:
         percent = 0
         ring_percent = 0
@@ -5855,7 +5862,7 @@ def resume_membership(client_id):
     pause.days_added = days
     db.session.commit()
 
-    msg = t("Membership resumed. {n} days added, now paid until {date}.", n=days,
+    msg = tn("Membership resumed. 1 day added, now paid until {date}.", "Membership resumed. {n} days added, now paid until {date}.", days,
             date=short_date(payment_due_date(payment)) + f" {payment_due_date(payment).year}") if payment else t("Membership resumed.")
     return redirect(url_for("client_profile", client_id=client.id, tab=tab, msg=msg))
 

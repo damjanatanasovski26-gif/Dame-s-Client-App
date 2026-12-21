@@ -547,6 +547,23 @@ PT = {
 
     "Tomorrow": "Amanhã",
     "You can plan meals at most one day ahead.": "Você pode planejar refeições com no máximo um dia de antecedência.",
+    # Counts (singular forms) and nutrition status
+    "Main menu": "Menu principal",
+    "{n} kcal left": "faltam {n} kcal",
+    "{n} kcal over": "{n} kcal acima",
+    "1 session logged": "1 treino registrado",
+    "1 active goal": "1 meta ativa",
+    "1 weigh-in": "1 pesagem",
+    "1 photo": "1 foto",
+    "1 exercise": "1 exercício",
+    "{n} exercises": "{n} exercícios",
+    "1 workout": "1 treino",
+    "{n} workouts": "{n} treinos",
+    "Paused · 1 day on hold": "Pausado · 1 dia em espera",
+    "1 entry": "1 registro",
+    "1 day added": "1 dia somado",
+    "Membership resumed. 1 day added, now paid until {date}.": "Plano retomado. 1 dia somado, agora pago até {date}.",
+
     # Food library edits, food details, coach notifications
     "Notifications on this phone": "Notificações neste celular",
     "Get a notification when a client sends you a message.": "Receba uma notificação quando um cliente enviar uma mensagem.",

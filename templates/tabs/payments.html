@@ -48,7 +48,7 @@
         <div class="ui-row__main">
           <span class="ui-row__title">{{ short_date(pz.started_on) }} – {% if pz.ended_on %}{{ short_date(pz.ended_on) }} {{ pz.ended_on.year }}{% else %}{{ t("now") }}{% endif %}</span>
           <span class="ui-row__sub">
-            {%- if pz.ended_on %}{{ t("{n} days added", n=pz.days_added or 0) }}{% else %}{{ t("Ongoing") }}{% endif -%}
+            {%- if pz.ended_on %}{{ tn("1 day added", "{n} days added", pz.days_added or 0) }}{% else %}{{ t("Ongoing") }}{% endif -%}
             {%- if pz.note %} · {{ pz.note }}{% endif -%}
           </span>
         </div>

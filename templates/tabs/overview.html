@@ -42,7 +42,7 @@
       <div class="ui-hero__cell">
         <span>{{ t("Paid until") }}</span>
         <b class="num">{% if current_status %}{{ short_date(current_status.paid_until) }}{% else %}–{% endif %}</b>
-        <span>{% if current_status and current_status.paused %}{{ t("Paused · {n} days on hold", n=[current_status.days_left, 0]|max) }}{% elif current_status %}{{ due_label(current_status.days_left) if current_status.days_left <= 7 else t("{n} days left", n=current_status.days_left) }}{% else %}{{ t("No payment yet") }}{% endif %}</span>
+        <span>{% if current_status and current_status.paused %}{{ tn("Paused · 1 day on hold", "Paused · {n} days on hold", [current_status.days_left, 0]|max) }}{% elif current_status %}{{ due_label(current_status.days_left) if current_status.days_left <= 7 else t("{n} days left", n=current_status.days_left) }}{% else %}{{ t("No payment yet") }}{% endif %}</span>
       </div>
     {% else %}
       <div class="ui-hero__cell">
@@ -126,14 +126,14 @@
 
 <nav class="ui-sections" aria-label="{{ t('Sections') }}">
   {{ section_link(url_for('client_profile', client_id=client.id, tab='info'), "calendar", t("Sessions and goals"),
-       t("{n} sessions logged", n=total_sessions) ~ (" · " ~ t("{n} active goals", n=active_goals|length) if active_goals else "")) }}
+       tn("1 session logged", "{n} sessions logged", total_sessions) ~ (" · " ~ tn("1 active goal", "{n} active goals", active_goals|length) if active_goals else "")) }}
   {% if is_admin %}
     {{ section_link(url_for('client_profile', client_id=client.id, tab='stats'), "trend", t("Progress"),
-         (t("{n} weigh-ins", n=weight_measurements|length) ~ " · " ~ t("{n} photos", n=photos|length)) if weight_measurements or photos else t("No entries yet")) }}
+         (tn("1 weigh-in", "{n} weigh-ins", weight_measurements|length) ~ " · " ~ tn("1 photo", "{n} photos", photos|length)) if weight_measurements or photos else t("No entries yet")) }}
     {{ section_link(url_for('client_profile', client_id=client.id, tab='nutrition'), "food", t("Nutrition"),
          t("{kcal} of {goal} kcal today", kcal="{:,}".format(nutrition_summary.totals.calories|round|int), goal="{:,}".format(nutrition_summary.goal|int)) if nutrition_summary.goal else t("{kcal} kcal today", kcal="{:,}".format(nutrition_summary.totals.calories|round|int))) }}
     {{ section_link(url_for('client_profile', client_id=client.id, tab='strength'), "strength", t("Strength"),
-         t("{n} exercises · {w} workouts", n=strength_summary.exercises|length, w=strength_summary.workout_count) if strength_summary.exercises else t("Import a Lyfta or Hevy export")) }}
+         tn("1 exercise", "{n} exercises", strength_summary.exercises|length) ~ " · " ~ tn("1 workout", "{n} workouts", strength_summary.workout_count) if strength_summary.exercises else t("Import a Lyfta or Hevy export")) }}
     {{ section_link(url_for('client_profile', client_id=client.id, tab='payments'), "money", t("Payments"),
          (current_status.amount_paid|mkd ~ " MKD · " ~ t("{n} per week", n=current_status.sessions_per_week)) if current_status else t("No payment yet")) }}
   {% endif %}

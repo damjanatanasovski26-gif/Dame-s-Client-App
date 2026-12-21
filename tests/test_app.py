@@ -342,7 +342,7 @@ class TrainerAppTests(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 200)
         self.assertIn(b"Daily calorie target updated", resp.data)
-        self.assertIn(b'<span class="nutrition-ring-goal">2400</span>', resp.data)
+        self.assertIn(b'<span class="nutrition-ring-goal">2,400</span>', resp.data)
 
         with app.app_context():
             client = db.session.get(Client, client_id)
@@ -1394,6 +1394,21 @@ class TrainerAppTests(unittest.TestCase):
         page = self.client.get(f"/client/{client_id}?tab=nutrition&nutrition_date={later}").data.decode()
         self.assertIn("Tomorrow", page)  # a date further ahead falls back to tomorrow
         self.assertIn('data-day-step="1" aria-label="Next day" disabled', page)
+
+    def test_counts_use_singular_and_kcal_status_is_translated(self):
+        client_id = self._create_client(name="Single")
+        self._create_user("single_user", "pass123", client_id=client_id)
+        with app.app_context():
+            db.session.get(Client, client_id).daily_calorie_target = 2200
+            db.session.add(SessionLog(client_id=client_id, date=datetime.utcnow()))
+            db.session.add(ClientGoal(client_id=client_id, title="Run 5k"))
+            db.session.commit()
+        self._login("single_user", "pass123")
+        page = self.client.get(f"/client/{client_id}").data.decode()
+        self.assertIn("1 session logged · 1 active goal", page)
+        self.client.get("/lang/mk", headers={"X-Requested-With": "XMLHttpRequest"})
+        page = self.client.get(f"/client/{client_id}?tab=nutrition").data.decode()
+        self.assertIn("уште 2,200 kcal", page)
 
 if __name__ == "__main__":
     unittest.main()

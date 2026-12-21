@@ -22,7 +22,7 @@
   <span class="ui-section__icon">{{ icon("calendar") }}</span>
   <div class="ui-row__main">
     <span class="ui-row__title">{{ weekday_name(a.scheduled_for.date())[:3] }}, {{ short_date(a.scheduled_for) }} · {{ a.scheduled_for.strftime("%H:%M") }}</span>
-    <span class="ui-row__sub">{{ pill(t(a.status|capitalize), appointment_tone(a.status)|trim) }}{% if a.note %} {{ a.note }}{% endif %}</span>
+    <span class="ui-row__sub">{{ pill(t(a.status|capitalize), appointment_tone(a.status)|trim) }}{% if a.note %}<span class="ui-appt-note">{{ a.note }}</span>{% endif %}</span>
   </div>
   <div class="ui-row__end">
     {% if is_admin %}

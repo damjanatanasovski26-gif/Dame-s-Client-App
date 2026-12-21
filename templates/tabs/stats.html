@@ -93,7 +93,7 @@
     <span class="ui-section__icon">{{ icon("clock") }}</span>
     <span class="ui-row__main">
       <span class="ui-row__title">{{ t("Weigh-in history") }}</span>
-      <span class="ui-row__sub">{{ t("{n} weigh-ins", n=weight_measurements|length) }}</span>
+      <span class="ui-row__sub">{{ tn("1 weigh-in", "{n} weigh-ins", weight_measurements|length) }}</span>
     </span>
     <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
   </summary>
@@ -123,7 +123,7 @@
     <span class="ui-section__icon">{{ icon("scale") }}</span>
     <span class="ui-row__main">
       <span class="ui-row__title">{{ t("Measurement history") }}</span>
-      <span class="ui-row__sub">{{ t("{n} entries", n=measurements|length) }}</span>
+      <span class="ui-row__sub">{{ tn("1 entry", "{n} entries", measurements|length) }}</span>
     </span>
     <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
   </summary>

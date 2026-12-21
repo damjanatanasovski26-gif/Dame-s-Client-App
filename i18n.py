@@ -563,6 +563,23 @@ MK = {
 
     "Tomorrow": "Утре",
     "You can plan meals at most one day ahead.": "Оброците може да се планираат најмногу еден ден однапред.",
+    # Counts (singular forms) and nutrition status
+    "Main menu": "Главно мени",
+    "{n} kcal left": "уште {n} kcal",
+    "{n} kcal over": "{n} kcal преку",
+    "1 session logged": "1 запишан тренинг",
+    "1 active goal": "1 активна цел",
+    "1 weigh-in": "1 мерење",
+    "1 photo": "1 фотографија",
+    "1 exercise": "1 вежба",
+    "{n} exercises": "{n} вежби",
+    "1 workout": "1 тренинг",
+    "{n} workouts": "{n} тренинзи",
+    "Paused · 1 day on hold": "Паузирано · 1 ден на чекање",
+    "1 entry": "1 внес",
+    "1 day added": "додаден 1 ден",
+    "Membership resumed. 1 day added, now paid until {date}.": "Членството продолжи. Додаден 1 ден, платено до {date}.",
+
     # Food library edits, food details, coach notifications
     "Notifications on this phone": "Известувања на овој телефон",
     "Get a notification when a client sends you a message.": "Добијте известување кога клиент ќе ви испрати порака.",
