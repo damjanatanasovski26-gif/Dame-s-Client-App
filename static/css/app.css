@@ -342,6 +342,8 @@ body.ui .ui-select { appearance: none; background-image: url("data:image/svg+xml
 .ui-tabs a.is-active { background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px rgba(42, 39, 25, .14); }
 
 /* ---------- Bottom sheet / dialog ---------- */
+/* The confirm dialog is often opened from inside a sheet, so it always sits above sheets. */
+#dsConfirmModal { z-index: 1100; }
 .ui-sheet-backdrop {
   position: fixed; inset: 0; z-index: 1000;
   background: rgba(42, 39, 25, .42);
