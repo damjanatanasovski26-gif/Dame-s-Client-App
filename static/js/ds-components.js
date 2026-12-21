@@ -171,9 +171,7 @@ function dsSwapPage(html, finalUrl, method) {
   document.title = doc.title;
   document.body.className = doc.body.className;
   root.innerHTML = newRoot.innerHTML;
-  if (finalUrl && finalUrl !== window.location.href) {
-    window.history.pushState({ dsAjax: true }, "", finalUrl);
-  }
+  dsSyncHistory(finalUrl || window.location.href);
   // A real browser navigation always starts scrolled to the top; since this
   // is just an innerHTML swap, the browser has no reason to reset scroll on
   // its own, so whatever position you were at on the previous page carries
@@ -252,6 +250,62 @@ document.addEventListener("click", function (event) {
   dsNavigate(link.getAttribute("href"), { method: "GET" });
 });
 
+/* ==========================================================================
+   Phone back button = the page's own back arrow.
+   History is kept to at most two entries for the app: a "base" entry, plus a
+   "top" entry while the page has a back arrow ([data-ds-back]). Pressing the
+   phone's back button pops "top", and we follow the page's back arrow instead
+   of replaying every step taken on the page. On a main page (no arrow) there
+   is only "base", so back leaves the app as usual.
+   ========================================================================== */
+let dsPendingBaseUrl = null;
+let dsCurrentUrl = window.location.href;
+
+function dsPageBackLink() {
+  return document.querySelector("#dsPageRoot [data-ds-back]");
+}
+
+function dsSyncHistory(url) {
+  dsCurrentUrl = url;
+  const onTop = Boolean(window.history.state && window.history.state.ds === "top");
+  if (dsPageBackLink()) {
+    if (onTop) {
+      window.history.replaceState({ ds: "top" }, "", url);
+    } else {
+      window.history.replaceState({ ds: "base" }, "", url);
+      window.history.pushState({ ds: "top" }, "", url);
+    }
+  } else if (onTop) {
+    // Back on a main page: drop the extra entry, then point the base entry here.
+    dsPendingBaseUrl = url;
+    window.history.back();
+  } else {
+    window.history.replaceState({ ds: "base" }, "", url);
+  }
+}
+
 window.addEventListener("popstate", function () {
+  if (dsPendingBaseUrl) {
+    window.history.replaceState({ ds: "base" }, "", dsPendingBaseUrl);
+    dsPendingBaseUrl = null;
+    return;
+  }
+  // An open sheet or dialog closes first, like on a native app.
+  const openSheet = document.querySelector(".ui-sheet-backdrop.is-open");
+  const backLink = dsPageBackLink();
+  if (openSheet && backLink) {
+    openSheet.classList.remove("is-open");
+    // The base entry may still carry an earlier page's address; put this page's back.
+    window.history.replaceState({ ds: "base" }, "", dsCurrentUrl);
+    window.history.pushState({ ds: "top" }, "", dsCurrentUrl);
+    return;
+  }
+  if (backLink) {
+    dsNavigate(backLink.getAttribute("href"), { method: "GET" });
+    return;
+  }
+  // An older entry from before this system (e.g. a full page load): just show it.
   dsNavigate(window.location.href, { method: "GET" });
 });
+
+dsSyncHistory(window.location.href);

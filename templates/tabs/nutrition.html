@@ -14,7 +14,7 @@
       <b id="nutriDayTitle">{{ t(nutrition_day_title) }}</b>
       <span id="nutriDayDate">{{ weekday_name(nutrition_date) }}, {{ short_date(nutrition_date) }}</span>
     </div>
-    <button type="button" class="ui-iconbtn" data-day-step="1" aria-label="{{ t('Next day') }}" {% if nutrition_date >= nutrition_today %}disabled{% endif %}>{{ icon("chevron") }}</button>
+    <button type="button" class="ui-iconbtn" data-day-step="1" aria-label="{{ t('Next day') }}" {% if nutrition_date >= nutrition_max_date %}disabled{% endif %}>{{ icon("chevron") }}</button>
   </div>
 
   <section class="ui-card" aria-label="{{ t('Daily totals') }}">
@@ -306,7 +306,7 @@
     const deleteFoodUrl = {{ url_for('delete_food_item', client_id=client.id, food_id=999999999)|tojson }};
     const months = {{ [month_name(1)[:3], month_name(2)[:3], month_name(3)[:3], month_name(4)[:3], month_name(5)[:3], month_name(6)[:3], month_name(7)[:3], month_name(8)[:3], month_name(9)[:3], month_name(10)[:3], month_name(11)[:3], month_name(12)[:3]]|tojson }};
     const days = {{ [t("Monday"), t("Tuesday"), t("Wednesday"), t("Thursday"), t("Friday"), t("Saturday"), t("Sunday")]|tojson }};
-    const todayIso = {{ nutrition_today.isoformat()|tojson }};
+    const maxIso = {{ nutrition_max_date.isoformat()|tojson }};
 
     let activeDate = root.dataset.date;
     let activeMeal = "snack";
@@ -423,7 +423,7 @@
       document.getElementById("nutriDayTitle").textContent = label || "";
       document.getElementById("nutriDayDate").textContent = days[(d.getDay() + 6) % 7] + ", " + d.getDate() + " " + months[d.getMonth()];
       const next = root.querySelector('[data-day-step="1"]');
-      if (next) next.disabled = iso >= todayIso;
+      if (next) next.disabled = iso >= maxIso;
     }
 
     root.querySelectorAll("[data-day-step]").forEach(function (btn) {

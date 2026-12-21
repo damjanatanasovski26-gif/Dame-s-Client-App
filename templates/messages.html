@@ -48,7 +48,7 @@
              data-seen-id="{{ seen_id }}">
       <header class="ui-thread__head">
         {% if viewer_is_admin %}
-          <a class="ui-iconbtn ui-thread__back" href="{{ url_for('messages_inbox') }}" data-ds-nav aria-label="{{ t('Back') }}">{{ icon("back") }}</a>
+          <a class="ui-iconbtn ui-thread__back" href="{{ url_for('messages_inbox') }}" data-ds-nav data-ds-back aria-label="{{ t('Back') }}">{{ icon("back") }}</a>
           <span class="ui-avatar{{ ' is-online' if client_online }}">{{ initials(client.name) }}</span>
           <span class="ui-row__main">
             <span class="ui-row__title">{{ client.name }}</span>

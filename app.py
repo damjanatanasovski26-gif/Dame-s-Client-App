@@ -2771,7 +2771,14 @@ def nutrition_day_label(day: date):
         return "Today"
     if day == today - timedelta(days=1):
         return "Yesterday"
+    if day == today + timedelta(days=1):
+        return "Tomorrow"
     return day.strftime("%A")
+
+
+def nutrition_max_date() -> date:
+    """Meals can be planned one day ahead, never further."""
+    return local_today() + timedelta(days=1)
 
 
 def allowed_photo_file(filename: str):
@@ -3749,7 +3756,7 @@ def client_profile(client_id):
     client = get_or_404(Client, client_id)
     seed_reference_foods()
     tab = request.args.get("tab") or "overview"
-    nutrition_date = parse_iso_date(request.args.get("nutrition_date")) or local_today()
+    nutrition_date = min(parse_iso_date(request.args.get("nutrition_date")) or local_today(), nutrition_max_date())
     strength_exercise = (request.args.get("strength_exercise") or "").strip()
     poster_start_raw = None
     poster_end_raw = None
@@ -4088,6 +4095,7 @@ def client_profile(client_id):
         food_logs=food_logs,
         nutrition_date=nutrition_date,
         nutrition_today=local_today(),
+        nutrition_max_date=nutrition_max_date(),
         nutrition_day_title=nutrition_day_label(nutrition_date),
         nutrition_summary=nutrition_summary,
         nutrition_search_results=nutrition_search_results,
@@ -4720,8 +4728,8 @@ def nutrition_day_summary_ajax(client_id):
 
     client = get_or_404(Client, client_id)
     nutrition_date = parse_iso_date(request.args.get("nutrition_date")) or local_today()
-    if nutrition_date > local_today():
-        return jsonify({"success": False, "error": t("Future days are not available.")}), 400
+    if nutrition_date > nutrition_max_date():
+        return jsonify({"success": False, "error": t("You can plan meals at most one day ahead.")}), 400
 
     food_logs = (
         FoodLogEntry.query.filter_by(client_id=client.id, logged_for=nutrition_date)
@@ -4746,7 +4754,7 @@ def add_food_item(client_id):
         return "Forbidden", 403
 
     client = get_or_404(Client, client_id)
-    nutrition_date = parse_iso_date(request.form.get("nutrition_date")) or local_today()
+    nutrition_date = min(parse_iso_date(request.form.get("nutrition_date")) or local_today(), nutrition_max_date())
     name = (request.form.get("name") or "").strip()
     if not name:
         return nutrition_redirect(client.id, err="Food name is required.", logged_for=nutrition_date)
@@ -4951,6 +4959,8 @@ def add_food_log_entry(client_id):
 
     client = get_or_404(Client, client_id)
     logged_for = parse_iso_date(request.form.get("logged_for")) or local_today()
+    if logged_for > nutrition_max_date():
+        return nutrition_redirect(client.id, err="You can plan meals at most one day ahead.")
 
     food_id_raw = (request.form.get("food_id") or "").strip()
     if not food_id_raw:
@@ -5010,6 +5020,8 @@ def add_food_log_entry_ajax(client_id):
 
     client = get_or_404(Client, client_id)
     logged_for = parse_iso_date(request.form.get("logged_for")) or local_today()
+    if logged_for > nutrition_max_date():
+        return jsonify({"success": False, "error": t("You can plan meals at most one day ahead.")}), 400
 
     food_id_raw = (request.form.get("food_id") or "").strip()
     if not food_id_raw:

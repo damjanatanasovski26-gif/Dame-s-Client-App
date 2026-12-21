@@ -545,6 +545,8 @@ PT = {
     "Login deactivated": "Acesso desativado",
     "Never logged in": "Nunca acessou",
 
+    "Tomorrow": "Amanhã",
+    "You can plan meals at most one day ahead.": "Você pode planejar refeições com no máximo um dia de antecedência.",
     # Food library edits, food details, coach notifications
     "Notifications on this phone": "Notificações neste celular",
     "Get a notification when a client sends you a message.": "Receba uma notificação quando um cliente enviar uma mensagem.",

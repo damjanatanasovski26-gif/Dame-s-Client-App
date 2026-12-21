@@ -106,7 +106,7 @@
 {% macro top(title, eyebrow=None, back_href=None) -%}
 <header class="ui-top{{ ' ui-top--back' if back_href else '' }}">
   {%- if back_href %}
-  <a class="ui-iconbtn" href="{{ back_href }}" data-ds-nav aria-label="{{ t('Back') }}">{{ icon("back") }}</a>
+  <a class="ui-iconbtn" href="{{ back_href }}" data-ds-nav data-ds-back aria-label="{{ t('Back') }}">{{ icon("back") }}</a>
   <div class="ui-top__text" style="flex:1">
     {% if eyebrow %}<span class="ui-top__eyebrow">{{ eyebrow }}</span>{% endif %}
     <h1 class="ui-top__title">{{ title }}</h1>

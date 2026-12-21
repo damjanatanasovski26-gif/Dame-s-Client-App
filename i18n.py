@@ -561,6 +561,8 @@ MK = {
     "Monday": "Понеделник", "Tuesday": "Вторник", "Wednesday": "Среда", "Thursday": "Четврток",
     "Friday": "Петок", "Saturday": "Сабота", "Sunday": "Недела",
 
+    "Tomorrow": "Утре",
+    "You can plan meals at most one day ahead.": "Оброците може да се планираат најмногу еден ден однапред.",
     # Food library edits, food details, coach notifications
     "Notifications on this phone": "Известувања на овој телефон",
     "Get a notification when a client sends you a message.": "Добијте известување кога клиент ќе ви испрати порака.",

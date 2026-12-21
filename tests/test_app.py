@@ -1362,5 +1362,38 @@ class TrainerAppTests(unittest.TestCase):
             names = {e.food_name for e in FoodLogEntry.query.all()}
             self.assertIn("Ajvar", names)
 
+    def test_meals_can_be_planned_one_day_ahead_only(self):
+        client_id = self._create_client(name="Planner")
+        self._create_user("planner_user", "pass123", client_id=client_id)
+        with app.app_context():
+            food = FoodItem(client_id=client_id, name="Oats", calories_per_100g=380)
+            db.session.add(food)
+            db.session.commit()
+            food_id = food.id
+        tomorrow = (local_today() + timedelta(days=1)).isoformat()
+        later = (local_today() + timedelta(days=2)).isoformat()
+        ajax = {"X-Requested-With": "XMLHttpRequest"}
+        self._login("planner_user", "pass123")
+
+        summary = self.client.get(f"/client/{client_id}/nutrition/day-summary-ajax?nutrition_date={tomorrow}", headers=ajax)
+        self.assertEqual(summary.status_code, 200)
+        self.assertEqual(summary.get_json()["date_label"], "Tomorrow")
+        self.assertEqual(self.client.get(f"/client/{client_id}/nutrition/day-summary-ajax?nutrition_date={later}", headers=ajax).status_code, 400)
+
+        ok = self.client.post(f"/client/{client_id}/nutrition/log-food-ajax", headers=ajax,
+                              data={"food_id": str(food_id), "meal_type": "breakfast", "quantity_grams": "80", "logged_for": tomorrow})
+        self.assertEqual(ok.status_code, 200)
+        too_far = self.client.post(f"/client/{client_id}/nutrition/log-food-ajax", headers=ajax,
+                                   data={"food_id": str(food_id), "meal_type": "breakfast", "quantity_grams": "80", "logged_for": later})
+        self.assertEqual(too_far.status_code, 400)
+        self.client.post(f"/client/{client_id}/nutrition/logs/add",
+                         data={"food_id": str(food_id), "meal_type": "lunch", "quantity_grams": "80", "logged_for": later})
+        with app.app_context():
+            self.assertEqual([e.logged_for.isoformat() for e in FoodLogEntry.query.all()], [tomorrow])
+
+        page = self.client.get(f"/client/{client_id}?tab=nutrition&nutrition_date={later}").data.decode()
+        self.assertIn("Tomorrow", page)  # a date further ahead falls back to tomorrow
+        self.assertIn('data-day-step="1" aria-label="Next day" disabled', page)
+
 if __name__ == "__main__":
     unittest.main()
