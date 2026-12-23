@@ -139,6 +139,8 @@ app.config["APP_TIMEZONE"] = os.environ.get("APP_TIMEZONE", "Europe/Skopje").str
 app.config["APP_NAME"] = os.environ.get("APP_NAME", "Atanasovski Coaching").strip()
 app.config["APP_SHORT_NAME"] = os.environ.get("APP_SHORT_NAME", "Atanasovski").strip()
 app.config["COACH_NAME"] = os.environ.get("COACH_NAME", "Dame").strip()
+# Open Food Facts asks every app to identify itself: "AppName/Version (contact)".
+app.config["OFF_USER_AGENT"] = os.environ.get("OFF_USER_AGENT", "").strip() or f"{app.config['APP_NAME'].replace(' ', '')}/1.0 (barcode lookup)"
 
 try:
     APP_TZ = ZoneInfo(app.config["APP_TIMEZONE"])
@@ -482,7 +484,7 @@ def apply_security_headers(resp):
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    resp.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    resp.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=(self)"  # camera: barcode scanner
     if app.config.get("SESSION_COOKIE_SECURE"):
         resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     csp = (
@@ -590,7 +592,20 @@ class ClientGoal(db.Model):
     note = db.Column(db.String(300))
 
 
+def fmt_amount(value) -> str:
+    """1.0 -> '1', 1.25 -> '1.3', 250.0 -> '250'."""
+    if value is None:
+        return ""
+    return f"{round(float(value), 1):g}"
+
+
 class FoodItem(db.Model):
+    """Nutrition is stored per nutrition_basis: per 100 g ("100g") or per one serving ("serving").
+
+    The column names say per_100g because that was the only basis once; for a "serving"
+    food they hold the values of one serving_label (e.g. one sarma). Use portion() to
+    turn an amount into a multiplier instead of dividing by 100 by hand.
+    """
     id = db.Column(db.Integer, primary_key=True)
     client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=True, index=True)
     name = db.Column(db.String(120), nullable=False)
@@ -603,6 +618,8 @@ class FoodItem(db.Model):
     protein_per_100g = db.Column(db.Float, nullable=False, default=0)
     carbs_per_100g = db.Column(db.Float, nullable=False, default=0)
     fat_per_100g = db.Column(db.Float, nullable=False, default=0)
+    nutrition_basis = db.Column(db.String(10), nullable=False, default="100g", server_default="100g")
+    serving_grams = db.Column(db.Float, nullable=True)  # weight of one serving, if known
     created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
     # Edited foods are no longer overwritten by the CAPNUTRA/seed syncs.
     edited_at = db.Column(db.DateTime, nullable=True)
@@ -618,6 +635,40 @@ class FoodItem(db.Model):
     def display_label(self):
         return self.name if not self.display_brand else f"{self.name} ({self.display_brand})"
 
+    @property
+    def per_serving(self):
+        return self.nutrition_basis == "serving"
+
+    @property
+    def has_serving(self):
+        # Older rows carry labels like "100g" or "Scanned from label" with no weight: not a serving.
+        return self.per_serving or bool(self.serving_grams)
+
+    @property
+    def serving_name(self):
+        """What one serving is called: the client's own word, or "serving"."""
+        return (self.serving_label or "").strip() or "serving"
+
+    def portion(self, amount: float, unit: str):
+        """(multiplier for the stored values, grams or None) for amount x unit, or None if impossible.
+
+        unit is "g" or "serving".
+        """
+        if amount is None or amount <= 0:
+            return None
+        if unit == "g":
+            if not self.per_serving:
+                return amount / 100, amount
+            if self.serving_grams:
+                return amount / self.serving_grams, amount
+            return None  # per-serving food of unknown weight: grams mean nothing
+        if unit == "serving" and self.has_serving:
+            grams = amount * self.serving_grams if self.serving_grams else None
+            if self.per_serving:
+                return amount, grams
+            return grams / 100, grams
+        return None
+
 
 class FoodLogEntry(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -625,7 +676,9 @@ class FoodLogEntry(db.Model):
     food_id = db.Column(db.Integer, db.ForeignKey("food_item.id"), nullable=False, index=True)
     logged_for = db.Column(db.Date, nullable=False, default=local_today, index=True)
     meal_type = db.Column(db.String(20), nullable=False, default="snack")
-    quantity_grams = db.Column(db.Float, nullable=False)
+    quantity_grams = db.Column(db.Float, nullable=True)  # None: servings of unknown weight
+    amount = db.Column(db.Float, nullable=True)  # what was entered, e.g. 2 ...
+    unit = db.Column(db.String(80), nullable=True)  # ... "sarma". None = grams (all older entries)
     food_name = db.Column(db.String(160), nullable=False)
     calories = db.Column(db.Float, nullable=False, default=0)
     protein = db.Column(db.Float, nullable=False, default=0)
@@ -633,6 +686,15 @@ class FoodLogEntry(db.Model):
     fat = db.Column(db.Float, nullable=False, default=0)
     note = db.Column(db.String(200))
     created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+
+    @property
+    def quantity_label(self):
+        """'250 g', '2 × sarma' or '2 × sarma (360 g)'."""
+        if not self.unit:
+            return f"{fmt_amount(self.quantity_grams)} g"
+        unit = t(self.unit) if self.unit == "serving" else self.unit
+        label = f"{fmt_amount(self.amount)} × {unit}"
+        return f"{label} ({fmt_amount(self.quantity_grams)} g)" if self.quantity_grams else label
 
     @property
     def display_name(self):
@@ -1550,6 +1612,134 @@ def fetch_open_food_facts_foods(query: str):
     return results
 
 
+# ----- Barcode lookup (Open Food Facts) -----
+# Open Food Facts holds about 4 million products; only the ones clients actually scan
+# are copied into FoodItem (shared library, barcode column set), so the next scan of
+# the same product is answered from our own database without calling OFF again.
+OFF_PRODUCT_FIELDS = (
+    "code,product_name,product_name_en,product_name_mk,generic_name,brands,"
+    "nutriments,serving_size,serving_quantity,serving_quantity_unit"
+)
+BARCODE_LENGTHS = (8, 12, 13, 14)  # EAN-8, UPC-A, EAN-13, GTIN-14
+
+
+def normalize_barcode(value) -> str | None:
+    code = re.sub(r"\D", "", str(value or ""))
+    return code if len(code) in BARCODE_LENGTHS else None
+
+
+def barcode_variants(code: str) -> list[str]:
+    """The same product can be stored as UPC-A (12 digits) or as EAN-13 with a leading 0."""
+    variants = [code]
+    if len(code) == 12:
+        variants.append("0" + code)
+    elif len(code) == 13 and code.startswith("0"):
+        variants.append(code[1:])
+    return variants
+
+
+def off_number(nutriments: dict, key: str):
+    value = parse_decimal_text(nutriments.get(key)) if nutriments.get(key) not in (None, "") else None
+    return value if value is not None and value >= 0 else None
+
+
+def parse_off_product(product: dict) -> dict | None:
+    """Turn an OFF product into our per-100 g fields. Missing macros stay None (not 0)."""
+    if not product:
+        return None
+    nutriments = product.get("nutriments") or {}
+    calories = off_number(nutriments, "energy-kcal_100g")
+    if calories is None:
+        kj = off_number(nutriments, "energy-kj_100g")
+        if kj is None and (nutriments.get("energy_unit") or "kJ").lower() == "kj":
+            kj = off_number(nutriments, "energy_100g")
+        calories = kj / 4.184 if kj is not None else None
+    name = next(
+        (
+            (product.get(key) or "").strip()
+            for key in ("product_name", "product_name_mk", "product_name_en", "generic_name")
+            if (product.get(key) or "").strip()
+        ),
+        "",
+    )
+    brand = ((product.get("brands") or "").split(",")[0]).strip()
+    serving_grams = None
+    serving_unit = (product.get("serving_quantity_unit") or "g").strip().lower()
+    serving_quantity = parse_decimal_text(product.get("serving_quantity"))
+    if serving_quantity and serving_quantity > 0 and serving_unit in ("g", "ml"):
+        serving_grams = round(serving_quantity, 1)
+
+    def rounded(value):
+        return round(value, 1) if value is not None else None
+
+    return {
+        "name": name[:120],
+        "brand": brand[:120],
+        "calories_per_100g": rounded(calories),
+        "protein_per_100g": rounded(off_number(nutriments, "proteins_100g")),
+        "carbs_per_100g": rounded(off_number(nutriments, "carbohydrates_100g")),
+        "fat_per_100g": rounded(off_number(nutriments, "fat_100g")),
+        "serving_grams": serving_grams,
+    }
+
+
+def off_product_is_complete(data: dict | None) -> bool:
+    if not data or not data["name"]:
+        return False
+    if not data["calories_per_100g"] or data["calories_per_100g"] <= 0:
+        return False
+    return all(data[key] is not None for key in ("protein_per_100g", "carbs_per_100g", "fat_per_100g"))
+
+
+def fetch_open_food_facts_product(code: str) -> dict | None:
+    """Return the OFF product for a barcode, or None if OFF does not know it.
+
+    Network problems raise (URLError, TimeoutError, ...), so callers can tell
+    "not in the database" apart from "could not ask the database".
+    """
+    params = urlencode({"fields": OFF_PRODUCT_FIELDS})
+    headers = {"User-Agent": app.config["OFF_USER_AGENT"], "Accept": "application/json"}
+    for variant in barcode_variants(code):
+        try:
+            payload = http_get_json(f"https://world.openfoodfacts.org/api/v2/product/{variant}.json?{params}", headers=headers)
+        except HTTPError as exc:
+            if exc.code == 404:  # OFF answers unknown barcodes with 404 + status 0
+                continue
+            raise
+        if payload.get("status") == 1 and payload.get("product"):
+            return payload["product"]
+    return None
+
+
+def find_food_by_barcode(client_id: int, code: str, include_deleted: bool = False):
+    """The client's own food wins over the shared one: it is their correction."""
+    query = (
+        FoodItem.query
+        .filter(FoodItem.barcode.in_(barcode_variants(code)))
+        .filter(or_(FoodItem.client_id.is_(None), FoodItem.client_id == client_id))
+    )
+    if not include_deleted:
+        query = query.filter(FoodItem.deleted_at.is_(None))
+    foods = query.order_by(FoodItem.id.asc()).all()
+    return next((f for f in foods if f.client_id == client_id), None) or (foods[0] if foods else None)
+
+
+def food_picker_payload(food: FoodItem):
+    """What the log sheet needs to offer units and preview macros (same as the picker's data-*)."""
+    return {
+        "id": food.id,
+        "name": f"{food.name} - {food.display_brand}" if food.display_brand else food.name,
+        "kcal": food.calories_per_100g,
+        "protein": food.protein_per_100g,
+        "carbs": food.carbs_per_100g,
+        "fat": food.fat_per_100g,
+        "basis": food.nutrition_basis,
+        "serving_label": t(food.serving_name) if food.serving_name == "serving" else food.serving_name,
+        "serving_grams": food.serving_grams,
+        "has_serving": food.has_serving,
+    }
+
+
 def seed_reference_foods():
     desired = {item["slug"]: item for item in RAW_INGREDIENT_LIBRARY}
     existing = {
@@ -2020,7 +2210,7 @@ def build_nutrition_label_draft(label_name: str, brand: str | None, parsed: dict
     return {
         "name": "",
         "brand": brand or "",
-        "serving_label": "Scanned from label",
+        "serving_label": "",
         "calories_per_100g": "" if parsed["calories"] is None else str(round(parsed["calories"], 1)),
         "protein_per_100g": "" if parsed["protein"] is None else str(round(parsed["protein"], 1)),
         "carbs_per_100g": "" if parsed["carbs"] is None else str(round(parsed["carbs"], 1)),
@@ -2736,6 +2926,7 @@ def serialize_food_log(log: FoodLogEntry):
         "id": log.id,
         "food_name": log.display_name,
         "quantity_grams": log.quantity_grams,
+        "quantity_label": log.quantity_label,
         "calories": log.calories,
         "protein": log.protein,
         "carbs": log.carbs,
@@ -4754,6 +4945,77 @@ def nutrition_day_summary_ajax(client_id):
     })
 
 
+def parse_food_form(form):
+    """Fields of the add/edit food forms -> (FoodItem attributes, error)."""
+    name = (form.get("name") or "").strip()
+    if not name:
+        return None, "Food name is required."
+    basis = "serving" if form.get("nutrition_basis") == "serving" else "100g"
+    per = "per serving" if basis == "serving" else "per 100g"
+    values = {
+        "name": name[:120],
+        "brand": (form.get("brand") or "").strip()[:120] or None,
+        "nutrition_basis": basis,
+        "serving_label": (form.get("serving_label") or "").strip()[:80] or None,
+        "serving_grams": None,
+    }
+    for key, label, allow_zero in (
+        ("calories_per_100g", "Calories", False),
+        ("protein_per_100g", "Protein", True),
+        ("carbs_per_100g", "Carbs", True),
+        ("fat_per_100g", "Fat", True),
+    ):
+        value, err = parse_positive_float(form.get(key), f"{label} {per}", allow_zero=allow_zero)
+        if err:
+            return None, err
+        values[key] = round(value, 1)
+    if values["serving_label"]:
+        # People type "1 sarma" or "1x slice"; the diary adds the count itself ("2 × sarma").
+        values["serving_label"] = re.sub(r"^\s*1\s*[x×]?\s+", "", values["serving_label"]).strip() or None
+    if (form.get("serving_grams") or "").strip():
+        grams, err = parse_positive_float(form.get("serving_grams"), "Serving weight")
+        if err:
+            return None, err
+        values["serving_grams"] = round(grams, 1)
+    elif basis == "100g" and values["serving_label"]:
+        return None, t("Add the serving weight in grams, or switch to Per serving.")
+    return values, None
+
+
+def build_food_log_entry(client_id: int, food: FoodItem, logged_for: date, form, prefix: str = ""):
+    """Diary entry for amount x unit of food -> (FoodLogEntry, error). Not added to the session.
+
+    Form fields: {prefix}amount and {prefix}unit ("g" or "serving"). Older forms send
+    {prefix}quantity_grams instead, which means grams.
+    """
+    unit = "serving" if form.get(f"{prefix}unit") == "serving" else "g"
+    raw = form.get(f"{prefix}amount")
+    if raw in (None, ""):
+        raw = form.get(f"{prefix}quantity_grams")
+    amount, err = parse_positive_float(raw, "Quantity in grams" if unit == "g" else "Number of servings")
+    if err:
+        return None, err
+    portion = food.portion(amount, unit)
+    if not portion:
+        return None, t("This food is measured in servings. Choose the serving instead of grams.")
+    factor, grams = portion
+    return FoodLogEntry(
+        client_id=client_id,
+        food_id=food.id,
+        logged_for=logged_for,
+        meal_type=normalize_meal_type(form.get(f"{prefix}meal_type")),
+        quantity_grams=round(grams, 1) if grams is not None else None,
+        amount=round(amount, 2),
+        unit=None if unit == "g" else food.serving_name[:80],
+        food_name=food.display_label[:160],
+        calories=round(food.calories_per_100g * factor, 1),
+        protein=round(food.protein_per_100g * factor, 1),
+        carbs=round(food.carbs_per_100g * factor, 1),
+        fat=round(food.fat_per_100g * factor, 1),
+        note=((form.get(f"{prefix}note") or "").strip() or None),
+    ), None
+
+
 @app.route("/client/<int:client_id>/nutrition/foods/add", methods=["POST"])
 @login_required
 def add_food_item(client_id):
@@ -4762,58 +5024,24 @@ def add_food_item(client_id):
 
     client = get_or_404(Client, client_id)
     nutrition_date = min(parse_iso_date(request.form.get("nutrition_date")) or local_today(), nutrition_max_date())
-    name = (request.form.get("name") or "").strip()
-    if not name:
-        return nutrition_redirect(client.id, err="Food name is required.", logged_for=nutrition_date)
-
-    calories_per_100g, err = parse_positive_float(request.form.get("calories_per_100g"), "Calories per 100g")
-    if err:
-        return nutrition_redirect(client.id, err=err, logged_for=nutrition_date)
-
-    protein_per_100g, err = parse_positive_float(request.form.get("protein_per_100g"), "Protein per 100g", allow_zero=True)
-    if err:
-        return nutrition_redirect(client.id, err=err, logged_for=nutrition_date)
-    carbs_per_100g, err = parse_positive_float(request.form.get("carbs_per_100g"), "Carbs per 100g", allow_zero=True)
-    if err:
-        return nutrition_redirect(client.id, err=err, logged_for=nutrition_date)
-    fat_per_100g, err = parse_positive_float(request.form.get("fat_per_100g"), "Fat per 100g", allow_zero=True)
+    values, err = parse_food_form(request.form)
     if err:
         return nutrition_redirect(client.id, err=err, logged_for=nutrition_date)
 
     food = FoodItem(
         client_id=client.id,
-        name=name[:120],
-        brand=((request.form.get("brand") or "").strip() or None),
-        serving_label=((request.form.get("serving_label") or "").strip() or None),
         source="manual",
-        calories_per_100g=calories_per_100g,
-        protein_per_100g=protein_per_100g,
-        carbs_per_100g=carbs_per_100g,
-        fat_per_100g=fat_per_100g,
+        # Set when the form was opened from a barcode scan: the next scan finds this food.
+        barcode=normalize_barcode(request.form.get("barcode")),
+        **values,
     )
     db.session.add(food)
     db.session.commit()
     set_nutrition_label_draft(client.id, None)
     if request.form.get("save_action") == "save_and_log":
-        quantity_grams, err = parse_positive_float(request.form.get("log_quantity_grams"), "Quantity in grams")
+        log_entry, err = build_food_log_entry(client.id, food, nutrition_date, request.form, prefix="log_")
         if err:
             return nutrition_redirect(client.id, msg="Food saved to your library. Add a quantity to log it.", logged_for=nutrition_date, anchor="nutritionLogForm")
-
-        factor = quantity_grams / 100
-        food_label = food.display_label
-        log_entry = FoodLogEntry(
-            client_id=client.id,
-            food_id=food.id,
-            logged_for=nutrition_date,
-            meal_type=normalize_meal_type(request.form.get("log_meal_type")),
-            quantity_grams=quantity_grams,
-            food_name=food_label[:160],
-            calories=round(food.calories_per_100g * factor, 1),
-            protein=round(food.protein_per_100g * factor, 1),
-            carbs=round(food.carbs_per_100g * factor, 1),
-            fat=round(food.fat_per_100g * factor, 1),
-            note=((request.form.get("log_note") or "").strip() or None),
-        )
         db.session.add(log_entry)
         db.session.commit()
         return nutrition_redirect(client.id, msg="Food saved and logged.", logged_for=nutrition_date, anchor="nutritionLogForm")
@@ -4844,25 +5072,11 @@ def get_managed_food_or_403(client_id: int, food_id: int):
 def edit_food_item(client_id, food_id):
     food = get_managed_food_or_403(client_id, food_id)
     nutrition_date = parse_iso_date(request.form.get("nutrition_date")) or local_today()
-    name = (request.form.get("name") or "").strip()
-    if not name:
-        return nutrition_redirect(client_id, err="Food name is required.", logged_for=nutrition_date)
-
-    values = {}
-    for key, label, allow_zero in (
-        ("calories_per_100g", "Calories per 100g", False),
-        ("protein_per_100g", "Protein per 100g", True),
-        ("carbs_per_100g", "Carbs per 100g", True),
-        ("fat_per_100g", "Fat per 100g", True),
-    ):
-        values[key], err = parse_positive_float(request.form.get(key), label, allow_zero=allow_zero)
-        if err:
-            return nutrition_redirect(client_id, err=err, logged_for=nutrition_date)
-
-    food.name = name[:120]
-    food.brand = ((request.form.get("brand") or "").strip()[:120] or None)
+    values, err = parse_food_form(request.form)
+    if err:
+        return nutrition_redirect(client_id, err=err, logged_for=nutrition_date)
     for key, value in values.items():
-        setattr(food, key, round(value, 1))
+        setattr(food, key, value)
     food.edited_at = utc_now()
     db.session.commit()
     return nutrition_redirect(client_id, msg="Food updated.", logged_for=nutrition_date)
@@ -4958,6 +5172,61 @@ def import_food_search_result(client_id):
     return nutrition_redirect(client.id, msg="Food imported into the shared library.", logged_for=logged_for)
 
 
+@app.route("/client/<int:client_id>/nutrition/barcode", methods=["POST"])
+@login_required
+def lookup_food_barcode(client_id):
+    """Scanned barcode -> food to log. Our library first, then Open Food Facts."""
+    if not is_admin() and current_client_id() != client_id:
+        return jsonify({"success": False, "error": t("Forbidden")}), 403
+    client = get_or_404(Client, client_id)
+    code = normalize_barcode(request.form.get("barcode"))
+    if not code:
+        return jsonify({"success": False, "error": t("That doesn't look like a product barcode.")}), 400
+
+    food = find_food_by_barcode(client.id, code)
+    if food:
+        return jsonify({"success": True, "status": "found", "food": food_picker_payload(food)})
+
+    draft = {"barcode": code}
+    if find_food_by_barcode(client.id, code, include_deleted=True):
+        # The coach removed this product from the library (e.g. wrong values on OFF):
+        # don't quietly import it again, let the client enter the label instead.
+        return jsonify({"success": True, "status": "missing", "draft": draft,
+                        "message": t("This product isn't in the database. Enter the values from the label once, and the next scan will find it.")})
+
+    try:
+        product = fetch_open_food_facts_product(code)
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+        app.logger.warning("Open Food Facts lookup failed for %s", code, exc_info=True)
+        return jsonify({"success": True, "status": "missing", "draft": draft,
+                        "message": t("Couldn't reach the food database. Enter the values from the label instead.")})
+
+    data = parse_off_product(product)
+    if not off_product_is_complete(data):
+        if data:
+            draft.update({key: value for key, value in data.items() if value not in (None, "")})
+        return jsonify({"success": True, "status": "missing", "draft": draft,
+                        "message": t("Found the product, but its nutrition values are missing. Fill them in from the label.") if data and data["name"]
+                        else t("This product isn't in the database. Enter the values from the label once, and the next scan will find it.")})
+
+    food = FoodItem(
+        client_id=None,
+        name=data["name"],
+        brand=data["brand"] or None,
+        serving_grams=data["serving_grams"],
+        source="openfoodfacts",
+        source_ref=code,
+        barcode=code,
+        calories_per_100g=data["calories_per_100g"],
+        protein_per_100g=data["protein_per_100g"],
+        carbs_per_100g=data["carbs_per_100g"],
+        fat_per_100g=data["fat_per_100g"],
+    )
+    db.session.add(food)
+    db.session.commit()
+    return jsonify({"success": True, "status": "found", "food": food_picker_payload(food)})
+
+
 @app.route("/client/<int:client_id>/nutrition/logs/add", methods=["POST"])
 @login_required
 def add_food_log_entry(client_id):
@@ -4995,25 +5264,9 @@ def add_food_log_entry(client_id):
     if not food:
         return nutrition_redirect(client.id, err="Select a food from your library first.", logged_for=logged_for)
 
-    quantity_grams, err = parse_positive_float(request.form.get("quantity_grams"), "Quantity in grams")
+    log_entry, err = build_food_log_entry(client.id, food, logged_for, request.form)
     if err:
         return nutrition_redirect(client.id, err=err, logged_for=logged_for)
-
-    factor = quantity_grams / 100
-    food_label = food.display_label
-    log_entry = FoodLogEntry(
-        client_id=client.id,
-        food_id=food.id,
-        logged_for=logged_for,
-        meal_type=normalize_meal_type(request.form.get("meal_type")),
-        quantity_grams=quantity_grams,
-        food_name=food_label[:160],
-        calories=round(food.calories_per_100g * factor, 1),
-        protein=round(food.protein_per_100g * factor, 1),
-        carbs=round(food.carbs_per_100g * factor, 1),
-        fat=round(food.fat_per_100g * factor, 1),
-        note=((request.form.get("note") or "").strip() or None),
-    )
     db.session.add(log_entry)
     db.session.commit()
     return nutrition_redirect(client.id, msg="Food logged.", logged_for=logged_for)
@@ -5056,25 +5309,9 @@ def add_food_log_entry_ajax(client_id):
     if not food:
         return jsonify({"success": False, "error": t("Select a food from your library first.")}), 400
 
-    quantity_grams, err = parse_positive_float(request.form.get("quantity_grams"), "Quantity in grams")
+    log_entry, err = build_food_log_entry(client.id, food, logged_for, request.form)
     if err:
         return jsonify({"success": False, "error": err}), 400
-
-    factor = quantity_grams / 100
-    food_label = food.display_label
-    log_entry = FoodLogEntry(
-        client_id=client.id,
-        food_id=food.id,
-        logged_for=logged_for,
-        meal_type=normalize_meal_type(request.form.get("meal_type")),
-        quantity_grams=quantity_grams,
-        food_name=food_label[:160],
-        calories=round(food.calories_per_100g * factor, 1),
-        protein=round(food.protein_per_100g * factor, 1),
-        carbs=round(food.carbs_per_100g * factor, 1),
-        fat=round(food.fat_per_100g * factor, 1),
-        note=((request.form.get("note") or "").strip() or None),
-    )
     db.session.add(log_entry)
     db.session.commit()
 

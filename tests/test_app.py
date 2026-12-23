@@ -4,6 +4,7 @@ import unittest
 from datetime import date, datetime, timedelta
 from io import BytesIO
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
@@ -710,7 +711,6 @@ class TrainerAppTests(unittest.TestCase):
             sess[f"nutrition_label_draft_{client_id}"] = {
                 "name": "Scanned Protein",
                 "brand": "Draft Brand",
-                "serving_label": "Scanned from label",
                 "calories_per_100g": "99",
                 "protein_per_100g": "12",
                 "carbs_per_100g": "4",
@@ -722,7 +722,6 @@ class TrainerAppTests(unittest.TestCase):
             data={
                 "name": "Saved Protein",
                 "brand": "Fresh Brand",
-                "serving_label": "100g",
                 "calories_per_100g": "120",
                 "protein_per_100g": "20",
                 "carbs_per_100g": "5",
@@ -747,7 +746,6 @@ class TrainerAppTests(unittest.TestCase):
             data={
                 "name": "Scanned Bar",
                 "brand": "Fast Fuel",
-                "serving_label": "Scanned from label",
                 "calories_per_100g": "200",
                 "protein_per_100g": "20",
                 "carbs_per_100g": "15",
@@ -1409,6 +1407,191 @@ class TrainerAppTests(unittest.TestCase):
         self.client.get("/lang/mk", headers={"X-Requested-With": "XMLHttpRequest"})
         page = self.client.get(f"/client/{client_id}?tab=nutrition").data.decode()
         self.assertIn("уште 2,200 kcal", page)
+
+    # ----- Barcode scanning (Open Food Facts) -----
+    OFF_NUTELLA = {
+        "status": 1,
+        "product": {
+            "code": "3017620422003",
+            "product_name": "Nutella",
+            "brands": "Ferrero, Nutella",
+            "serving_quantity": "15",
+            "serving_quantity_unit": "g",
+            "nutriments": {"energy-kcal_100g": 539, "proteins_100g": 6.3, "carbohydrates_100g": 57.5, "fat_100g": 30.9},
+        },
+    }
+
+    def _barcode_client(self):
+        client_id = self._create_client(name="Scanner")
+        self._create_user("scan_user", "pass123", client_id=client_id)
+        self._login("scan_user", "pass123")
+        return client_id
+
+    def _scan(self, client_id, code):
+        return self.client.post(f"/client/{client_id}/nutrition/barcode", data={"barcode": code}, headers={"X-Requested-With": "XMLHttpRequest"})
+
+    def test_barcode_scan_imports_open_food_facts_product_once(self):
+        client_id = self._barcode_client()
+        with patch("app.http_get_json", return_value=self.OFF_NUTELLA) as off:
+            data = self._scan(client_id, "3017620422003").get_json()
+            self.assertEqual(data["status"], "found")
+            self.assertEqual(data["food"]["name"], "Nutella - Ferrero")
+            self.assertEqual(data["food"]["kcal"], 539)
+            self.assertEqual(data["food"]["serving_grams"], 15)
+            self.assertIn("User-Agent", off.call_args.kwargs["headers"])
+            # Second scan comes from our own library, without calling Open Food Facts.
+            again = self._scan(client_id, "3017620422003").get_json()
+            self.assertEqual(off.call_count, 1)
+        self.assertEqual(again["food"]["id"], data["food"]["id"])
+        self.assertEqual(again["food"]["serving_grams"], 15)
+        with app.app_context():
+            food = FoodItem.query.filter_by(barcode="3017620422003").one()
+            self.assertIsNone(food.client_id)
+            self.assertEqual(food.source, "openfoodfacts")
+        resp = self.client.post(f"/client/{client_id}/nutrition/log-food-ajax", data={"food_id": data["food"]["id"], "quantity_grams": "30", "meal_type": "breakfast"})
+        self.assertTrue(resp.get_json()["success"])
+
+    def test_unknown_barcode_opens_custom_food_and_next_scan_finds_it(self):
+        client_id = self._barcode_client()
+        not_found = HTTPError("https://world.openfoodfacts.org", 404, "Not Found", {}, None)
+        with patch("app.http_get_json", side_effect=not_found) as off:
+            data = self._scan(client_id, "5310000000017").get_json()
+        self.assertEqual(data["status"], "missing")
+        self.assertEqual(data["draft"], {"barcode": "5310000000017"})
+        self.assertEqual(off.call_count, 1)
+        self.client.post(f"/client/{client_id}/nutrition/foods/add", data={
+            "name": "Local Ajvar", "barcode": "5310000000017", "calories_per_100g": "120",
+            "protein_per_100g": "2", "carbs_per_100g": "10", "fat_per_100g": "8",
+        })
+        with patch("app.http_get_json") as off:
+            data = self._scan(client_id, "5310000000017").get_json()
+            off.assert_not_called()
+        self.assertEqual(data["status"], "found")
+        self.assertEqual(data["food"]["name"], "Local Ajvar")
+
+    def test_barcode_product_without_nutrition_prefills_custom_food(self):
+        client_id = self._barcode_client()
+        product = {"status": 1, "product": {"code": "3800000000002", "product_name": "Biscuits", "brands": "Brand X", "nutriments": {"energy-kcal_100g": 450}}}
+        with patch("app.http_get_json", return_value=product):
+            data = self._scan(client_id, "3800000000002").get_json()
+        self.assertEqual(data["status"], "missing")
+        self.assertEqual(data["draft"]["name"], "Biscuits")
+        self.assertEqual(data["draft"]["calories_per_100g"], 450)
+        self.assertNotIn("protein_per_100g", data["draft"])
+        with app.app_context():
+            self.assertEqual(FoodItem.query.filter_by(barcode="3800000000002").count(), 0)
+
+    def test_barcode_scan_survives_open_food_facts_being_down(self):
+        client_id = self._barcode_client()
+        with patch("app.http_get_json", side_effect=URLError("offline")):
+            data = self._scan(client_id, "3017620422003").get_json()
+        self.assertEqual(data["status"], "missing")
+        self.assertEqual(data["draft"]["barcode"], "3017620422003")
+
+    def test_barcode_scan_rejects_bad_codes_and_other_clients(self):
+        client_id = self._barcode_client()
+        other_id = self._create_client(name="Other")
+        with patch("app.http_get_json") as off:
+            self.assertEqual(self._scan(client_id, "12345").status_code, 400)
+            self.assertEqual(self._scan(other_id, "3017620422003").status_code, 403)
+            off.assert_not_called()
+
+    def test_upc_barcode_matches_ean_stored_with_leading_zero(self):
+        client_id = self._barcode_client()
+        with app.app_context():
+            db.session.add(FoodItem(name="Peanut Butter", source="openfoodfacts", barcode="0012345678905", calories_per_100g=588))
+            db.session.commit()
+        with patch("app.http_get_json") as off:
+            data = self._scan(client_id, "012345678905").get_json()
+            off.assert_not_called()
+        self.assertEqual(data["food"]["name"], "Peanut Butter")
+
+    def test_camera_is_allowed_for_the_barcode_scanner(self):
+        resp = self.client.get("/login")
+        self.assertIn("camera=(self)", resp.headers.get("Permissions-Policy", ""))
+
+    # ----- Servings -----
+    def _serving_client(self):
+        client_id = self._create_client(name="Servings")
+        self._create_user("serv_user", "pass123", client_id=client_id)
+        self._login("serv_user", "pass123")
+        return client_id
+
+    def _add_food(self, client_id, **fields):
+        data = {"calories_per_100g": "250", "protein_per_100g": "12", "carbs_per_100g": "15", "fat_per_100g": "15", "nutrition_date": "2026-03-21"}
+        data.update(fields)
+        self.client.post(f"/client/{client_id}/nutrition/foods/add", data=data)
+        with app.app_context():
+            food = FoodItem.query.filter_by(client_id=client_id, name=fields["name"]).first()
+            return food.id if food else None
+
+    def _log(self, client_id, food_id, amount, unit):
+        return self.client.post(f"/client/{client_id}/nutrition/log-food-ajax", data={
+            "food_id": str(food_id), "amount": amount, "unit": unit, "meal_type": "lunch", "logged_for": "2026-03-21",
+        })
+
+    def test_food_entered_per_serving_without_weight_is_logged_in_servings(self):
+        client_id = self._serving_client()
+        food_id = self._add_food(client_id, name="Sarma", nutrition_basis="serving", serving_label="1 sarma")
+        with app.app_context():
+            food = db.session.get(FoodItem, food_id)
+            self.assertEqual((food.nutrition_basis, food.serving_label, food.serving_grams), ("serving", "sarma", None))
+
+        resp = self._log(client_id, food_id, "2", "serving")
+        self.assertTrue(resp.get_json()["success"], resp.data)
+        with app.app_context():
+            log = FoodLogEntry.query.filter_by(client_id=client_id).one()
+            self.assertEqual((log.calories, log.protein, log.quantity_grams, log.amount, log.unit), (500, 24, None, 2, "sarma"))
+            self.assertEqual(log.quantity_label, "2 × sarma")
+        page = self.client.get(f"/client/{client_id}?tab=nutrition&nutrition_date=2026-03-21").get_data(as_text=True)
+        self.assertIn("2 × sarma", page)
+        self.assertIn("/ sarma", page)
+
+        # Grams mean nothing for a food of unknown weight.
+        resp = self._log(client_id, food_id, "200", "g")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_food_per_serving_with_weight_can_be_logged_in_grams_too(self):
+        client_id = self._serving_client()
+        food_id = self._add_food(client_id, name="Burek", nutrition_basis="serving", serving_label="piece", serving_grams="200", calories_per_100g="500")
+        self.assertTrue(self._log(client_id, food_id, "100", "g").get_json()["success"])
+        self.assertTrue(self._log(client_id, food_id, "1.5", "serving").get_json()["success"])
+        with app.app_context():
+            grams_log, serving_log = FoodLogEntry.query.filter_by(client_id=client_id).order_by(FoodLogEntry.id).all()
+            self.assertEqual((grams_log.calories, grams_log.quantity_grams, grams_log.unit), (250, 100, None))
+            self.assertEqual((serving_log.calories, serving_log.quantity_grams), (750, 300))
+            self.assertEqual(serving_log.quantity_label, "1.5 × piece (300 g)")
+
+    def test_food_per_100g_with_serving_logs_servings_by_weight(self):
+        client_id = self._serving_client()
+        food_id = self._add_food(client_id, name="Protein bar", serving_label="bar", serving_grams="45", calories_per_100g="400")
+        self.assertTrue(self._log(client_id, food_id, "2", "serving").get_json()["success"])
+        with app.app_context():
+            log = FoodLogEntry.query.filter_by(client_id=client_id).one()
+            self.assertEqual((log.calories, log.quantity_grams, log.unit), (360, 90, "bar"))
+
+    def test_serving_name_without_weight_needs_per_serving(self):
+        client_id = self._serving_client()
+        self.assertIsNone(self._add_food(client_id, name="Pita", serving_label="slice"))
+
+    def test_save_and_log_custom_food_in_servings(self):
+        client_id = self._serving_client()
+        self._add_food(client_id, name="Tavche gravche", nutrition_basis="serving", serving_label="plate", calories_per_100g="420",
+                       save_action="save_and_log", log_amount="1", log_unit="serving", log_meal_type="dinner")
+        with app.app_context():
+            log = FoodLogEntry.query.filter_by(client_id=client_id).one()
+            self.assertEqual((log.calories, log.unit, log.meal_type), (420, "plate", "dinner"))
+
+    def test_edit_food_switches_it_to_per_serving(self):
+        client_id = self._serving_client()
+        food_id = self._add_food(client_id, name="Ajvar")
+        self.client.post(f"/client/{client_id}/nutrition/foods/{food_id}/edit", data={
+            "name": "Ajvar", "nutrition_basis": "serving", "serving_label": "spoon", "serving_grams": "15",
+            "calories_per_100g": "20", "protein_per_100g": "0.3", "carbs_per_100g": "2", "fat_per_100g": "1.2",
+        })
+        with app.app_context():
+            food = db.session.get(FoodItem, food_id)
+            self.assertEqual((food.nutrition_basis, food.serving_label, food.serving_grams, food.calories_per_100g), ("serving", "spoon", 15, 20))
 
 if __name__ == "__main__":
     unittest.main()

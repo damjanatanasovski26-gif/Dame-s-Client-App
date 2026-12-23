@@ -213,8 +213,10 @@ function dsNavigate(url, fetchOptions) {
     });
 }
 
-function dsSubmitFormAjax(form) {
+function dsSubmitFormAjax(form, submitter) {
   const formData = new FormData(form);
+  // A normal submit sends the clicked button's name=value (e.g. save_action=save_and_log); FormData(form) doesn't.
+  if (submitter && submitter.name && !submitter.disabled) formData.append(submitter.name, submitter.value);
   const method = (form.getAttribute("method") || "GET").toUpperCase();
   const url = form.getAttribute("action") || window.location.href;
   if (method === "GET") {
@@ -234,12 +236,13 @@ document.addEventListener("submit", function (event) {
   const confirmMsg = form.getAttribute("data-ds-confirm");
   if (confirmMsg) {
     event.preventDefault();
-    dsShowConfirm(confirmMsg, function () { dsSubmitFormAjax(form); });
+    const submitter = event.submitter;
+    dsShowConfirm(confirmMsg, function () { dsSubmitFormAjax(form, submitter); });
     return;
   }
 
   event.preventDefault();
-  dsSubmitFormAjax(form);
+  dsSubmitFormAjax(form, event.submitter);
 });
 
 document.addEventListener("click", function (event) {

@@ -1,5 +1,42 @@
 {% from "ui.html" import icon, button, kcal_ring, sheet, csrf, toast %}
 {% set ns = nutrition_summary %}
+{# Name, brand, basis (per 100 g / per serving), serving and macro fields: the add and the edit sheet share them. #}
+{% macro food_value_fields(p, draft={}) %}
+  <div class="ui-field">
+    <label class="ui-field__label" for="{{ p }}FoodName">{{ t("Name") }}</label>
+    <input class="ui-input" id="{{ p }}FoodName" name="name" maxlength="120" value="{{ draft.get('name', '') }}" required>
+  </div>
+  <div class="ui-field">
+    <label class="ui-field__label" for="{{ p }}FoodBrand">{{ t("Brand") }}</label>
+    <input class="ui-input" id="{{ p }}FoodBrand" name="brand" maxlength="120" value="{{ draft.get('brand', '') }}" placeholder="{{ t('Optional') }}">
+  </div>
+  <div class="ui-field">
+    <span class="ui-field__label" id="{{ p }}BasisLabel">{{ t("Nutrition values are") }}</span>
+    <div class="ui-seg" role="radiogroup" aria-labelledby="{{ p }}BasisLabel">
+      <input type="radio" name="nutrition_basis" id="{{ p }}Basis100" value="100g" checked data-basis><label for="{{ p }}Basis100">{{ t("Per 100 g") }}</label>
+      <input type="radio" name="nutrition_basis" id="{{ p }}BasisServing" value="serving" data-basis><label for="{{ p }}BasisServing">{{ t("Per serving") }}</label>
+    </div>
+  </div>
+  <div class="ui-fields-2">
+    <div class="ui-field">
+      <label class="ui-field__label" for="{{ p }}ServingLabel">{{ t("Serving name") }}</label>
+      <input class="ui-input" id="{{ p }}ServingLabel" name="serving_label" maxlength="80" value="{{ draft.get('serving_label', '') }}" placeholder="{{ t('e.g. sarma, slice, plate') }}" data-serving-label>
+    </div>
+    <div class="ui-field">
+      <label class="ui-field__label" for="{{ p }}ServingGrams">{{ t("Serving weight (g)") }}</label>
+      <input class="ui-input" id="{{ p }}ServingGrams" type="number" name="serving_grams" min="0" step="0.1" inputmode="decimal" value="{{ draft.get('serving_grams', '') or '' }}" placeholder="{{ t('Optional') }}" data-serving-grams>
+    </div>
+  </div>
+  <p class="ui-field__hint" data-basis-hint></p>
+  <div class="ui-fields-2">
+    {% for key, label, unit in (("calories_per_100g", t("Calories"), "kcal"), ("protein_per_100g", t("Protein"), "g"), ("carbs_per_100g", t("Carbs"), "g"), ("fat_per_100g", t("Fat"), "g")) %}
+      <div class="ui-field">
+        <label class="ui-field__label" for="{{ p }}_{{ key }}">{{ label }} ({{ unit }})</label>
+        <input class="ui-input" id="{{ p }}_{{ key }}" type="number" name="{{ key }}" min="0" step="0.1" inputmode="decimal" value="{{ draft.get(key, '') }}" required>
+      </div>
+    {% endfor %}
+  </div>
+{% endmacro %}
 {% set meal_keys = [("breakfast", t("Breakfast")), ("lunch", t("Lunch")), ("dinner", t("Dinner")), ("snack", t("Snack"))] %}
 {% set sections = {} %}
 {% for section in ns.meal_sections %}{% set _ = sections.update({section["key"]: section}) %}{% endfor %}
@@ -54,10 +91,10 @@
             {% for item in sec["items"] %}
               <div class="ui-row">
                 <button type="button" class="ui-logitem" data-log-detail
-                  data-meal="{{ meal_key }}" data-name="{{ item.display_name }}" data-grams="{{ item.quantity_grams }}"
+                  data-meal="{{ meal_key }}" data-name="{{ item.display_name }}" data-grams="{{ item.quantity_grams or '' }}" data-qty="{{ item.quantity_label }}"
                   data-kcal="{{ item.calories }}" data-protein="{{ item.protein }}" data-carbs="{{ item.carbs }}" data-fat="{{ item.fat }}"
                   data-note="{{ item.note or '' }}" aria-label="{{ t('Details') }}: {{ item.display_name }}">
-                  <span class="ui-row__main"><span class="ui-row__title">{{ item.display_name }}</span><span class="ui-row__sub">{{ item.quantity_grams }} g</span></span>
+                  <span class="ui-row__main"><span class="ui-row__title">{{ item.display_name }}</span><span class="ui-row__sub">{{ item.quantity_label }}</span></span>
                   <span class="num" style="font-size:16px">{{ item.calories|round|int }} kcal</span>
                 </button>
                 <form action="{{ url_for('delete_food_log_entry', client_id=client.id, log_id=item.id) }}" method="POST" data-ds-confirm="{{ t('Remove this food from the diary?') }}">
@@ -84,6 +121,7 @@
       </div>
       <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-close>{{ t("Close") }}</button>
     </div>
+    {{ button(t("Scan barcode"), size="sm", block=True, icon_name="barcode", attrs='data-barcode-open') }}
     <div class="ui-btnrow">
       {{ button(t("Scan label"), variant="secondary", size="sm", icon_name="camera", attrs='data-scan="camera"' ~ (' disabled' if not label_scan_enabled else '')) }}
       {{ button(t("Upload photo"), variant="secondary", size="sm", icon_name="upload", attrs='data-scan="upload"' ~ (' disabled' if not label_scan_enabled else '')) }}
@@ -108,11 +146,13 @@
           data-custom="{{ 1 if food.client_id else 0 }}" data-frequency="{{ usage.get('count', 0) }}" data-recent="{{ usage.get('last_used', '') }}"
           data-search="{{ (food.name ~ ' ' ~ (food.display_brand or ''))|lower }}"
           data-food-name="{{ food.name }}" data-brand="{{ food.display_brand or '' }}"
-          data-kcal="{{ food.calories_per_100g }}" data-protein="{{ food.protein_per_100g }}" data-carbs="{{ food.carbs_per_100g }}" data-fat="{{ food.fat_per_100g }}">
+          data-kcal="{{ food.calories_per_100g }}" data-protein="{{ food.protein_per_100g }}" data-carbs="{{ food.carbs_per_100g }}" data-fat="{{ food.fat_per_100g }}"
+          data-basis="{{ food.nutrition_basis }}" data-has-serving="{{ 1 if food.has_serving else 0 }}"
+          data-serving-label="{{ (food.serving_label or '') if food.has_serving else '' }}" data-serving-grams="{{ food.serving_grams or '' }}">
           <button type="button" class="ui-foodpick" data-food-pick>
             <span class="ui-row__main">
               <span class="ui-row__title">{{ food.name }}{% if food.display_brand %}<span class="ui-muted">, {{ food.display_brand }}</span>{% endif %}</span>
-              <span class="ui-row__sub">{{ food.calories_per_100g|round|int }} kcal · P {{ food.protein_per_100g|round(1) }} · C {{ food.carbs_per_100g|round(1) }} · F {{ food.fat_per_100g|round(1) }} / 100 g</span>
+              <span class="ui-row__sub">{{ food.calories_per_100g|round|int }} kcal · P {{ food.protein_per_100g|round(1) }} · C {{ food.carbs_per_100g|round(1) }} · F {{ food.fat_per_100g|round(1) }} / {% if food.per_serving %}{{ food.serving_label or t("serving") }}{% else %}100 g{% endif %}</span>
             </span>
             {% if food.client_id %}<span class="ui-pill ui-pill--plain">{{ t("Mine") }}</span>{% endif %}
           </button>
@@ -139,15 +179,19 @@
     <p class="ui-row__title" id="logFoodTitle"></p>
     <div class="ui-fields-2">
       <div class="ui-field">
-        <label class="ui-field__label" for="logGrams">{{ t("Grams") }}</label>
-        <input id="logGrams" class="ui-input" type="number" name="quantity_grams" min="1" step="0.1" inputmode="decimal" required>
+        <label class="ui-field__label" for="logGrams">{{ t("Amount") }}</label>
+        <input id="logGrams" class="ui-input" type="number" name="amount" min="0" step="any" inputmode="decimal" required>
       </div>
       <div class="ui-field">
-        <label class="ui-field__label" for="logMeal">{{ t("Meal") }}</label>
-        <select id="logMeal" class="ui-select" name="meal_type">
-          {% for key, label in meal_keys %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
-        </select>
+        <label class="ui-field__label" for="logUnit">{{ t("Unit") }}</label>
+        <select id="logUnit" class="ui-select" name="unit"></select>
       </div>
+    </div>
+    <div class="ui-field">
+      <label class="ui-field__label" for="logMeal">{{ t("Meal") }}</label>
+      <select id="logMeal" class="ui-select" name="meal_type">
+        {% for key, label in meal_keys %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+      </select>
     </div>
     <div class="ui-macro-preview">
       <div><b class="num" id="logKcal">0</b><span>kcal</span></div>
@@ -165,37 +209,26 @@
   <form class="ui-form" id="customFoodForm" action="{{ url_for('add_food_item', client_id=client.id) }}" method="POST" autocomplete="off">
     {{ csrf() }}
     <input type="hidden" name="nutrition_date" value="{{ nutrition_date.isoformat() }}">
-    <input type="hidden" name="serving_label" value="{{ draft.get('serving_label', '') }}">
-    <p class="ui-field__hint" id="reviewHint">{{ t("Enter the values per 100 g from the label.") }}</p>
-    <div class="ui-field">
-      <label class="ui-field__label" for="reviewFoodName">{{ t("Name") }}</label>
-      <input class="ui-input" id="reviewFoodName" name="name" maxlength="120" value="{{ draft.get('name', '') }}" required>
-    </div>
-    <div class="ui-field">
-      <label class="ui-field__label" for="reviewFoodBrand">{{ t("Brand") }}</label>
-      <input class="ui-input" id="reviewFoodBrand" name="brand" maxlength="120" value="{{ draft.get('brand', '') }}" placeholder="{{ t('Optional') }}">
-    </div>
-    <div class="ui-fields-2">
-      {% for key, label, unit in (("calories_per_100g", t("Calories"), "kcal"), ("protein_per_100g", t("Protein"), "g"), ("carbs_per_100g", t("Carbs"), "g"), ("fat_per_100g", t("Fat"), "g")) %}
-        <div class="ui-field">
-          <label class="ui-field__label" for="review_{{ key }}">{{ label }} ({{ unit }})</label>
-          <input class="ui-input" id="review_{{ key }}" type="number" name="{{ key }}" min="0" step="0.1" inputmode="decimal" value="{{ draft.get(key, '') }}" required>
-        </div>
-      {% endfor %}
-    </div>
+    <input type="hidden" name="barcode" value="{{ draft.get('barcode', '') }}">
+    <p class="ui-field__hint" id="reviewHint">{{ t("Enter the values from the label or your own recipe.") }}</p>
+    {{ food_value_fields("review", draft) }}
     <div class="ui-card ui-card--tint" style="padding:14px">
       <span class="ui-row__title">{{ t("Also log it now") }}</span>
       <div class="ui-fields-2">
         <div class="ui-field">
-          <label class="ui-field__label" for="reviewGrams">{{ t("Grams") }}</label>
-          <input class="ui-input" id="reviewGrams" type="number" name="log_quantity_grams" min="1" step="0.1" inputmode="decimal">
+          <label class="ui-field__label" for="reviewGrams">{{ t("Amount") }}</label>
+          <input class="ui-input" id="reviewGrams" type="number" name="log_amount" min="0" step="any" inputmode="decimal">
         </div>
         <div class="ui-field">
-          <label class="ui-field__label" for="reviewMeal">{{ t("Meal") }}</label>
-          <select class="ui-select" name="log_meal_type" id="reviewMeal">
-            {% for key, label in meal_keys %}<option value="{{ key }}"{% if key == 'snack' %} selected{% endif %}>{{ label }}</option>{% endfor %}
-          </select>
+          <label class="ui-field__label" for="reviewUnit">{{ t("Unit") }}</label>
+          <select class="ui-select" name="log_unit" id="reviewUnit"></select>
         </div>
+      </div>
+      <div class="ui-field">
+        <label class="ui-field__label" for="reviewMeal">{{ t("Meal") }}</label>
+        <select class="ui-select" name="log_meal_type" id="reviewMeal">
+          {% for key, label in meal_keys %}<option value="{{ key }}"{% if key == 'snack' %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
       </div>
     </div>
     <div class="ui-btnrow">
@@ -230,29 +263,35 @@
   <form class="ui-form" id="foodEditForm" action="#" method="POST" autocomplete="off">
     {{ csrf() }}
     <input type="hidden" name="nutrition_date" value="{{ nutrition_date.isoformat() }}">
-    <p class="ui-field__hint">{{ t("Values per 100 g. Foods already in the diary keep the amounts they were logged with.") }}</p>
-    <div class="ui-field">
-      <label class="ui-field__label" for="editFoodName">{{ t("Name") }}</label>
-      <input class="ui-input" id="editFoodName" name="name" maxlength="120" required>
-    </div>
-    <div class="ui-field">
-      <label class="ui-field__label" for="editFoodBrand">{{ t("Brand") }}</label>
-      <input class="ui-input" id="editFoodBrand" name="brand" maxlength="120" placeholder="{{ t('Optional') }}">
-    </div>
-    <div class="ui-fields-2">
-      {% for key, label, unit in (("calories_per_100g", t("Calories"), "kcal"), ("protein_per_100g", t("Protein"), "g"), ("carbs_per_100g", t("Carbs"), "g"), ("fat_per_100g", t("Fat"), "g")) %}
-        <div class="ui-field">
-          <label class="ui-field__label" for="edit_{{ key }}">{{ label }} ({{ unit }})</label>
-          <input class="ui-input" id="edit_{{ key }}" type="number" name="{{ key }}" min="0" step="0.1" inputmode="decimal" required>
-        </div>
-      {% endfor %}
-    </div>
+    <p class="ui-field__hint">{{ t("Foods already in the diary keep the amounts they were logged with.") }}</p>
+    {{ food_value_fields("edit") }}
     {{ button(t("Save changes"), type="submit", block=True) }}
   </form>
   <form id="foodDeleteForm" action="#" method="POST" data-ds-confirm="{{ t('Remove this food from the food list? Entries already in the diary stay.') }}">
     {{ csrf() }}
     <input type="hidden" name="nutrition_date" value="{{ nutrition_date.isoformat() }}">
     {{ button(t("Remove from food list"), type="submit", variant="secondary", block=True, icon_name="trash") }}
+  </form>
+{% endcall %}
+
+{# ---------- Barcode scanner ---------- #}
+{% call sheet("barcodeSheet", t("Scan barcode")) %}
+  <div class="ui-scanner" id="scanView">
+    <video id="scanVideo" playsinline muted autoplay></video>
+    <div class="ui-scanner__frame" aria-hidden="true"></div>
+    <button type="button" class="ui-btn ui-btn--secondary ui-btn--sm ui-scanner__torch" id="scanTorch" hidden>{{ t("Flashlight") }}</button>
+  </div>
+  <p class="ui-field__hint" id="scanStatus" role="status">{{ t("Point the camera at the barcode.") }}</p>
+  {{ button(t("Take a photo of the barcode"), variant="secondary", size="sm", icon_name="camera", attrs='id="scanPhotoBtn"') }}
+  <input id="scanPhotoInput" type="file" accept="image/*" capture="environment" hidden>
+  <form class="ui-form" id="barcodeManualForm" autocomplete="off" data-no-ajax>
+    <div class="ui-field">
+      <label class="ui-field__label" for="barcodeManual">{{ t("Or type the number under the barcode") }}</label>
+      <div class="ui-btnrow">
+        <input class="ui-input" id="barcodeManual" inputmode="numeric" pattern="[0-9 ]{8,16}" maxlength="16" placeholder="5300000000000" style="flex:2">
+        {{ button(t("Look up"), type="submit", variant="secondary") }}
+      </div>
+    </div>
   </form>
 {% endcall %}
 
@@ -275,6 +314,7 @@
   <input id="scanInput" type="file" name="label_photo" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" {% if not label_scan_enabled %}disabled{% endif %}>
 </form>
 
+<script src="{{ url_for('static', filename='js/barcode-scanner.js') }}?v={{ asset_v('js/barcode-scanner.js') }}"></script>
 <script>
   (function () {
     const root = document.getElementById("nutri");
@@ -290,13 +330,25 @@
       "scan_title": t("Check the label"),
       "none_found": t("No nutrition label found"),
       "scan_hint": t("Check the numbers we read, fill in anything missing, then save."),
-      "manual_hint": t("Enter the values per 100 g from the label."),
+      "manual_hint": t("Enter the values from the label or your own recipe."),
       "grams_needed": t("Enter the grams to log it now."),
       "empty": {"all": t("No food matches your search."), "recent": t("Foods you log will show up here."), "frequent": t("Foods you log often will show up here."), "custom": t("Foods you add yourself show up here.")},
       "failed": t("Something went wrong. Try again."),
       "details": t("Details"),
       "per100": t("Per 100 g"),
       "split": t("Calories from protein {p}% · carbs {c}% · fat {f}%"),
+      "barcode_title": t("Add this product"),
+      "scan_point": t("Point the camera at the barcode."),
+      "scan_reading": t("Reading the barcode…"),
+      "scan_looking": t("Looking up {code}…"),
+      "scan_no_camera": t("The live camera isn't available here. Take a photo of the barcode or type the number."),
+      "scan_blocked": t("Camera access is blocked. Allow it in your browser settings, or take a photo of the barcode."),
+      "scan_photo_none": t("No barcode found in that photo. Try again closer, with the barcode flat and sharp."),
+      "scan_bad_code": t("That doesn't look like a product barcode."),
+      "serving": t("serving"),
+      "grams_unit": t("grams (g)"),
+      "hint_100g": t("Values for 100 g. Add a serving (name and weight) to also log it by the piece."),
+      "hint_serving": t("Values for one {serving}. Add its weight if you know it, to also log it in grams."),
     }|tojson }};
     const csrfToken = {{ csrf_token()|tojson }};
     const deleteUrl = {{ url_for('delete_food_log_entry', client_id=client.id, log_id=999999999)|tojson }};
@@ -304,6 +356,8 @@
     const logAjaxUrl = {{ url_for('add_food_log_entry_ajax', client_id=client.id)|tojson }};
     const editFoodUrl = {{ url_for('edit_food_item', client_id=client.id, food_id=999999999)|tojson }};
     const deleteFoodUrl = {{ url_for('delete_food_item', client_id=client.id, food_id=999999999)|tojson }};
+    const barcodeUrl = {{ url_for('lookup_food_barcode', client_id=client.id)|tojson }};
+    const zxingSrc = {{ (url_for('static', filename='js/vendor/zxing-library-0.23.0.min.js'))|tojson }};
     const months = {{ [month_name(1)[:3], month_name(2)[:3], month_name(3)[:3], month_name(4)[:3], month_name(5)[:3], month_name(6)[:3], month_name(7)[:3], month_name(8)[:3], month_name(9)[:3], month_name(10)[:3], month_name(11)[:3], month_name(12)[:3]]|tojson }};
     const days = {{ [t("Monday"), t("Tuesday"), t("Wednesday"), t("Thursday"), t("Friday"), t("Saturday"), t("Sunday")]|tojson }};
     const maxIso = {{ nutrition_max_date.isoformat()|tojson }};
@@ -393,13 +447,13 @@
           detail.setAttribute("data-log-detail", "");
           detail.setAttribute("aria-label", T.details + ": " + item.food_name);
           Object.assign(detail.dataset, {
-            meal: card.dataset.mealSection, name: item.food_name, grams: item.quantity_grams,
+            meal: card.dataset.mealSection, name: item.food_name, grams: item.quantity_grams || "", qty: item.quantity_label,
             kcal: item.calories, protein: item.protein, carbs: item.carbs, fat: item.fat, note: item.note || ""
           });
           const main = document.createElement("span");
           main.className = "ui-row__main";
           const name = document.createElement("span"); name.className = "ui-row__title"; name.textContent = item.food_name;
-          const grams = document.createElement("span"); grams.className = "ui-row__sub"; grams.textContent = item.quantity_grams + " g";
+          const grams = document.createElement("span"); grams.className = "ui-row__sub"; grams.textContent = item.quantity_label;
           main.append(name, grams);
           const kcal = document.createElement("span"); kcal.className = "num"; kcal.style.fontSize = "16px"; kcal.textContent = fmtInt(item.calories) + " kcal";
           detail.append(main, kcal);
@@ -452,7 +506,7 @@
       const g = Number(d.grams) || 0;
       const kcal = Number(d.kcal) || 0, p = Number(d.protein) || 0, c = Number(d.carbs) || 0, f = Number(d.fat) || 0;
       document.getElementById("detailName").textContent = d.name;
-      document.getElementById("detailSub").textContent = r1(g) + " g · " + (T.meals[d.meal] || "");
+      document.getElementById("detailSub").textContent = (d.qty || (r1(g) + " g")) + " · " + (T.meals[d.meal] || "");
       document.getElementById("detailKcal").textContent = fmtInt(kcal);
       document.getElementById("detailP").textContent = r1(p);
       document.getElementById("detailC").textContent = r1(c);
@@ -520,16 +574,50 @@
     });
 
     // ----- Amount + log -----
+    // ----- Units: same rules as FoodItem.portion() on the server -----
+    function canUseGrams(food) { return food.basis !== "serving" || Boolean(food.servingGrams); }
+    function servingText(food) {
+      const name = food.servingLabel || T.serving;
+      return food.servingGrams ? name + " (" + r1(food.servingGrams) + " g)" : name;
+    }
+    function fillUnits(select, food) {
+      const current = select.value;
+      select.textContent = "";
+      if (canUseGrams(food)) select.add(new Option(T.grams_unit, "g"));
+      if (food.hasServing) select.add(new Option(servingText(food), "serving"));
+      if (Array.from(select.options).some(function (o) { return o.value === current; })) select.value = current;
+    }
+    function multiplier(food, amount, unit) {
+      if (!(amount > 0)) return 0;
+      if (unit === "g") return food.basis === "serving" ? (food.servingGrams ? amount / food.servingGrams : 0) : amount / 100;
+      if (!food.hasServing) return 0;
+      return food.basis === "serving" ? amount : amount * (food.servingGrams || 0) / 100;
+    }
+    const foodFromData = function (d) {
+      return {
+        id: d.id, name: d.name, kcal: Number(d.kcal), p: Number(d.protein), c: Number(d.carbs), f: Number(d.fat),
+        basis: d.basis || "100g", hasServing: d.hasServing === true || d.hasServing === "1",
+        servingLabel: d.servingLabel || "", servingGrams: Number(d.servingGrams) || 0,
+      };
+    };
+
     const grams = document.getElementById("logGrams");
+    const logUnit = document.getElementById("logUnit");
     function preview() {
       if (!selected) return;
-      const f = (Number(grams.value) || 0) / 100;
-      document.getElementById("logKcal").textContent = fmtInt(selected.kcal * f);
-      document.getElementById("logP").textContent = r1(selected.p * f);
-      document.getElementById("logC").textContent = r1(selected.c * f);
-      document.getElementById("logF").textContent = r1(selected.f * f);
+      const m = multiplier(selected, Number(grams.value) || 0, logUnit.value);
+      document.getElementById("logKcal").textContent = fmtInt(selected.kcal * m);
+      document.getElementById("logP").textContent = r1(selected.p * m);
+      document.getElementById("logC").textContent = r1(selected.c * m);
+      document.getElementById("logF").textContent = r1(selected.f * m);
     }
     grams.addEventListener("input", preview);
+    logUnit.addEventListener("change", function () {
+      // Switching to servings: start at 1; back to grams: one serving's weight is a good guess.
+      if (logUnit.value === "serving") grams.value = "1";
+      else grams.value = selected && selected.servingGrams ? String(r1(selected.servingGrams)) : "";
+      preview();
+    });
     rows.forEach(function (row) {
       const editBtn = row.querySelector("[data-food-edit]");
       if (editBtn) editBtn.addEventListener("click", function () {
@@ -538,6 +626,10 @@
         document.getElementById("foodDeleteForm").action = deleteFoodUrl.replace("999999999", row.dataset.id);
         form.elements.name.value = row.dataset.foodName;
         form.elements.brand.value = row.dataset.brand;
+        setBasis(form, row.dataset.basis || "100g");
+        form.elements.serving_label.value = row.dataset.servingLabel;
+        form.elements.serving_grams.value = row.dataset.servingGrams;
+        basisHint(form);
         form.elements.calories_per_100g.value = row.dataset.kcal;
         form.elements.protein_per_100g.value = row.dataset.protein;
         form.elements.carbs_per_100g.value = row.dataset.carbs;
@@ -546,18 +638,24 @@
         open("foodEditSheet");
       });
       row.querySelector("[data-food-pick]").addEventListener("click", function () {
-        selected = { kcal: Number(row.dataset.kcal), p: Number(row.dataset.protein), c: Number(row.dataset.carbs), f: Number(row.dataset.fat) };
-        document.getElementById("logFoodId").value = row.dataset.id;
-        document.getElementById("logFoodName").value = row.dataset.name;
-        document.getElementById("logFoodTitle").textContent = row.dataset.name;
-        document.getElementById("logMeal").value = activeMeal;
-        grams.value = "";
-        preview();
+        selectFood(foodFromData(row.dataset));
         close("foodPickSheet");
-        open("foodAmountSheet");
-        window.setTimeout(function () { grams.focus(); }, 250);
       });
     });
+    function selectFood(food) {
+      selected = food;
+      document.getElementById("logFoodId").value = food.id;
+      document.getElementById("logFoodName").value = food.name;
+      document.getElementById("logFoodTitle").textContent = food.name;
+      document.getElementById("logMeal").value = activeMeal;
+      logUnit.value = "";
+      fillUnits(logUnit, food);
+      logUnit.value = canUseGrams(food) ? "g" : "serving"; // grams first, unless the food has no weight
+      grams.value = logUnit.value === "serving" ? "1" : "";
+      preview();
+      open("foodAmountSheet");
+      window.setTimeout(function () { grams.focus(); }, 250);
+    }
     document.getElementById("foodLogForm").addEventListener("submit", function (e) {
       e.preventDefault();
       const form = e.currentTarget;
@@ -577,12 +675,35 @@
 
     // ----- Custom food / scanning -----
     const review = document.getElementById("customFoodForm");
+    const reviewUnit = document.getElementById("reviewUnit");
+    function setBasis(form, basis) {
+      form.querySelectorAll("[data-basis]").forEach(function (r) { r.checked = r.value === basis; });
+    }
+    function formFood(form) {
+      const basis = form.querySelector("[data-basis]:checked").value;
+      const grams = Number(form.elements.serving_grams.value) || 0;
+      return { basis: basis, servingLabel: form.elements.serving_label.value.trim(), servingGrams: grams, hasServing: basis === "serving" || grams > 0 };
+    }
+    function basisHint(form) {
+      const food = formFood(form);
+      const hint = form.querySelector("[data-basis-hint]");
+      hint.textContent = food.basis === "serving" ? T.hint_serving.replace("{serving}", food.servingLabel || T.serving) : T.hint_100g;
+      if (form === review) fillUnits(reviewUnit, food);
+    }
+    [review, document.getElementById("foodEditForm")].forEach(function (form) {
+      form.addEventListener("input", function (e) { if (e.target.matches("[data-basis], [data-serving-label], [data-serving-grams]")) basisHint(form); });
+      form.addEventListener("change", function (e) { if (e.target.matches("[data-basis]")) basisHint(form); });
+    });
     function fillReview(draft, mode) {
-      ["name", "brand", "serving_label", "calories_per_100g", "protein_per_100g", "carbs_per_100g", "fat_per_100g"].forEach(function (k) {
+      ["name", "brand", "serving_label", "serving_grams", "barcode", "calories_per_100g", "protein_per_100g", "carbs_per_100g", "fat_per_100g"].forEach(function (k) {
         if (review.elements[k]) review.elements[k].value = draft[k] || "";
       });
+      setBasis(review, draft.nutrition_basis || "100g");
+      reviewUnit.value = "";
+      basisHint(review);
+      reviewUnit.value = canUseGrams(formFood(review)) ? "g" : "serving";
       document.getElementById("reviewMeal").value = activeMeal;
-      document.getElementById("foodReviewSheet-title").textContent = mode === "manual" ? T.custom_title : (mode === "missing" ? T.none_found : T.scan_title);
+      document.getElementById("foodReviewSheet-title").textContent = mode === "manual" ? T.custom_title : (mode === "missing" ? T.none_found : (mode === "barcode" ? T.barcode_title : T.scan_title));
       document.getElementById("reviewHint").textContent = mode === "scan" ? T.scan_hint : T.manual_hint;
     }
     document.querySelectorAll("[data-manual-food]").forEach(function (btn) {
@@ -621,11 +742,103 @@
         .catch(function (err) { toast(err.message, "bad"); });
     });
 
+    // ----- Barcode scanner -----
+    const scanSheet = document.getElementById("barcodeSheet");
+    const scanVideo = document.getElementById("scanVideo");
+    const scanStatus = document.getElementById("scanStatus");
+    const scanView = document.getElementById("scanView");
+    const torchBtn = document.getElementById("scanTorch");
+    const photoInput = document.getElementById("scanPhotoInput");
+    const manualInput = document.getElementById("barcodeManual");
+    let lookingUp = false;
+
+    function startCamera() {
+      scanStatus.textContent = T.scan_point;
+      scanView.hidden = false;
+      torchBtn.hidden = true;
+      window.BarcodeScanner.start(scanVideo, {
+        zxingSrc: zxingSrc,
+        onCode: lookupBarcode,
+        onTorch: function (has) { torchBtn.hidden = !has; },
+      }).catch(function (err) {
+        scanView.hidden = true;
+        scanStatus.textContent = err && err.name === "NotAllowedError" ? T.scan_blocked : T.scan_no_camera;
+      });
+    }
+
+    function lookupBarcode(code) {
+      if (lookingUp) return;
+      lookingUp = true;
+      window.BarcodeScanner.stop();
+      scanStatus.textContent = T.scan_looking.replace("{code}", code);
+      const body = new FormData();
+      body.append("csrf_token", csrfToken);
+      body.append("barcode", code);
+      fetch(barcodeUrl, { method: "POST", body: body, headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" })
+        .then(json)
+        .then(function (data) {
+          close("barcodeSheet");
+          if (data.status === "found") {
+            selectFood(data.food);
+          } else {
+            fillReview(data.draft || { barcode: code }, "barcode");
+            open("foodReviewSheet");
+            if (data.message) toast(data.message, "bad");
+          }
+        })
+        .catch(function (err) {
+          scanStatus.textContent = err.message;
+          if (scanSheet.classList.contains("is-open")) startCamera();
+          toast(err.message, "bad");
+        })
+        .finally(function () { lookingUp = false; });
+    }
+
+    document.querySelectorAll("[data-barcode-open]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        close("foodPickSheet");
+        manualInput.value = "";
+        open("barcodeSheet");
+        startCamera();
+      });
+    });
+    // Sheets close in several ways (button, backdrop, Escape, phone back): always free the camera.
+    new MutationObserver(function () {
+      if (!scanSheet.classList.contains("is-open")) window.BarcodeScanner.stop();
+    }).observe(scanSheet, { attributes: true, attributeFilter: ["class"] });
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) window.BarcodeScanner.stop();
+      else if (scanSheet.classList.contains("is-open") && !lookingUp) startCamera();
+    });
+    torchBtn.addEventListener("click", function () { window.BarcodeScanner.toggleTorch(); });
+    document.getElementById("scanPhotoBtn").addEventListener("click", function () {
+      window.BarcodeScanner.stop();
+      photoInput.value = "";
+      photoInput.click();
+    });
+    photoInput.addEventListener("change", function () {
+      if (!photoInput.files || !photoInput.files[0]) return;
+      scanStatus.textContent = T.scan_reading;
+      window.BarcodeScanner.decodeFile(photoInput.files[0], zxingSrc)
+        .then(function (code) {
+          if (code) lookupBarcode(code);
+          else scanStatus.textContent = T.scan_photo_none;
+        })
+        .catch(function () { scanStatus.textContent = T.scan_photo_none; });
+    });
+    document.getElementById("barcodeManualForm").addEventListener("submit", function (e) {
+      e.preventDefault();
+      const code = (manualInput.value || "").replace(/\D/g, "");
+      if ([8, 12, 13, 14].indexOf(code.length) === -1) { scanStatus.textContent = T.scan_bad_code; manualInput.focus(); return; }
+      lookupBarcode(code);
+    });
+
     // ----- Target slider -----
     const slider = document.getElementById("targetSlider");
     const out = document.getElementById("targetOut");
     if (slider && out) slider.addEventListener("input", function () { out.textContent = fmtInt(slider.value) + " kcal"; });
 
+    basisHint(review);
     filter();
     {% if not client.daily_calorie_target and not is_admin %}open("targetSheet");{% endif %}
     {% if draft.get('ocr_text') or draft.get('name') %}open("foodReviewSheet");{% endif %}
