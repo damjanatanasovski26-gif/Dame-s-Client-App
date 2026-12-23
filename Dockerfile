@@ -13,10 +13,16 @@ RUN apt-get update \
         tesseract-ocr-mkd \
         tesseract-ocr-sqi \
         tesseract-ocr-deu \
+        libglib2.0-0 \
+        libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
 RUN pip install --upgrade pip && pip install -r requirements.txt
+
+# Download the label OCR models now, so the first scan after a deploy doesn't wait for them.
+COPY ocr_models.py .
+RUN python ocr_models.py
 
 COPY . .
 

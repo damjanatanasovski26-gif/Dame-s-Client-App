@@ -130,6 +130,7 @@ app.config["USDA_API_KEY"] = os.environ.get("USDA_API_KEY", "").strip()
 app.config["GOOGLE_VISION_API_KEY"] = os.environ.get("GOOGLE_VISION_API_KEY", "").strip()
 app.config["GOOGLE_VISION_FEATURE_TYPE"] = os.environ.get("GOOGLE_VISION_FEATURE_TYPE", "DOCUMENT_TEXT_DETECTION").strip()
 app.config["GOOGLE_VISION_LANGUAGE_HINTS"] = os.environ.get("GOOGLE_VISION_LANGUAGE_HINTS", "en,mk,sq").strip()
+app.config["RAPIDOCR_ENABLED"] = os.environ.get("RAPIDOCR_ENABLED", "1").strip().lower() not in ("0", "false", "no")
 app.config["TESSERACT_CMD"] = os.environ.get("TESSERACT_CMD", "").strip()
 app.config["TESSERACT_LANGS"] = os.environ.get("TESSERACT_LANGS", "eng+mkd+sqi+deu").strip()
 app.config["PUSH_VAPID_PUBLIC_KEY"] = os.environ.get("PUSH_VAPID_PUBLIC_KEY", "").strip()
@@ -1215,13 +1216,93 @@ def tesseract_scan_enabled():
         return False
 
 
+# ----- RapidOCR: PaddleOCR's PP-OCRv5 models (Cyrillic + Latin) on onnxruntime -----
+# Reads phone photos of labels far better than Tesseract (which turns "0,1g" into "019")
+# and in seconds, using ~150 MB of RAM instead of PaddlePaddle's ~2 GB.
+_rapidocr_engine = None
+_rapidocr_failed = False
+RAPIDOCR_MAX_DIMENSION = 2400
+
+
+def get_rapidocr_engine():
+    """The engine, created on first use (each gunicorn worker loads its own), or None."""
+    global _rapidocr_engine, _rapidocr_failed
+    if _rapidocr_engine is None and not _rapidocr_failed and app.config.get("RAPIDOCR_ENABLED", True):
+        try:
+            import ocr_models
+            _rapidocr_engine = ocr_models.build_engine()
+        except Exception:
+            _rapidocr_failed = True
+            app.logger.warning("RapidOCR is not available; label scanning falls back to Tesseract.", exc_info=True)
+    return _rapidocr_engine
+
+
+def rapidocr_scan_enabled():
+    return get_rapidocr_engine() is not None
+
+
+def ocr_boxes_to_lines(boxes, texts) -> str:
+    """Rebuild text lines from word boxes: boxes whose centres share a row join left to right.
+
+    The label parser reads "Протеини/Proteina/Protein 2,9g" as one line; the OCR returns
+    the name and the value as separate boxes.
+    """
+    # Photos are rarely level (and labels on cups curve), so a row's name can sit higher or
+    # lower than its value at the far right. Take the typical tilt of the wide boxes
+    # (corners: top-left, top-right, bottom-right, bottom-left) and level everything first.
+    slopes = sorted(
+        (box[1][1] - box[0][1]) / (box[1][0] - box[0][0])
+        for box in boxes
+        if box[1][0] - box[0][0] > 2 * max(abs(box[3][1] - box[0][1]), 1)
+    )
+    tilt = slopes[len(slopes) // 2] if slopes else 0.0
+    items = []
+    for box, text in zip(boxes, texts):
+        xs = [point[0] for point in box]
+        ys = [point[1] for point in box]
+        cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
+        height = max(abs(box[3][1] - box[0][1]), abs(box[2][1] - box[1][1]), 1)
+        items.append({"cy": cy - tilt * cx, "h": height, "x": min(xs), "text": text})
+    rows = []
+    for item in sorted(items, key=lambda i: i["cy"]):
+        row = rows[-1] if rows else None
+        if row and abs(item["cy"] - row["cy"]) < 0.5 * min(item["h"], row["h"]):
+            row["items"].append(item)
+            row["cy"] = sum(i["cy"] for i in row["items"]) / len(row["items"])
+        else:
+            rows.append({"cy": item["cy"], "h": item["h"], "items": [item]})
+    return "\n".join("  ".join(i["text"] for i in sorted(row["items"], key=lambda i: i["x"])) for row in rows)
+
+
+def scan_label_with_rapidocr(image_path: str):
+    import numpy as np  # installed with rapidocr
+
+    engine = get_rapidocr_engine()
+    with Image.open(image_path) as image:
+        # Higher than Tesseract's cap: small print on cups loses its decimal points at 1800 px.
+        base = prepare_label_base_image(image, RAPIDOCR_MAX_DIMENSION).convert("RGB")
+    best = ""
+    # Upright first; a label photographed sideways (a cup held on its side) is turned both ways.
+    for angle in (0, 90, 270):
+        variant = base if angle == 0 else base.rotate(angle, expand=True)
+        result = engine(np.array(variant))
+        text = ocr_boxes_to_lines(result.boxes, result.txts) if result.txts else ""
+        if is_probable_nutrition_label(text):
+            return text
+        if len(text) > len(best):
+            best = text
+    return best
+
+
 def label_scan_enabled():
-    return google_vision_enabled() or tesseract_scan_enabled()
+    return google_vision_enabled() or rapidocr_scan_enabled() or tesseract_scan_enabled()
 
 
 def label_scan_provider_label():
     if google_vision_enabled():
         return "Google Vision OCR"
+    if rapidocr_scan_enabled():
+        return "RapidOCR (PaddleOCR models)"
     if tesseract_scan_enabled():
         return "Tesseract OCR"
     return ""
@@ -2152,7 +2233,28 @@ def parse_label_text_by_rows(label_text: str):
     }
 
 
+# Cyrillic and Latin letters that look the same. OCR often mixes them inside one word
+# ("Кarbоhidrate" with a Cyrillic К and о), which no keyword then matches.
+_CYR_TO_LAT = dict(zip("АВЕЅІЈКМНОРСТХаеѕіјкморстху", "ABESIJKMHOPCTXaesijkmopctxy"))
+_LAT_TO_CYR = {lat: cyr for cyr, lat in _CYR_TO_LAT.items() if lat not in "my"}  # m/y don't look like м/у in lowercase
+
+
+def unify_word_scripts(text: str) -> str:
+    """Rewrite each word in the alphabet most of its letters use."""
+    def fix(match):
+        word = match.group(0)
+        cyrillic = sum(1 for ch in word if "\u0400" <= ch <= "\u04ff" and ch not in _CYR_TO_LAT)
+        latin = sum(1 for ch in word if ch.isascii() and ch.isalpha() and ch not in _LAT_TO_CYR)
+        if latin > cyrillic:
+            return "".join(_CYR_TO_LAT.get(ch, ch) for ch in word)
+        if cyrillic > latin:
+            return "".join(_LAT_TO_CYR.get(ch, ch) for ch in word)
+        return word
+    return re.sub(r"[^\W\d_]+", fix, text or "")
+
+
 def parse_label_text(label_text: str):
+    label_text = unify_word_scripts(label_text)
     text = (label_text or "").lower()
     values = parse_label_text_by_rows(label_text)
     for key, patterns in LABEL_REGEX_PATTERNS.items():
@@ -2242,15 +2344,16 @@ def score_label_text_candidates(label_text: str):
 MAX_LABEL_OCR_DIMENSION = 1800
 
 
-def prepare_label_base_image(image):
+def prepare_label_base_image(image, max_dimension: int | None = None):
+    max_dimension = max_dimension or MAX_LABEL_OCR_DIMENSION
     base = ImageOps.exif_transpose(image)
-    if max(base.size) > MAX_LABEL_OCR_DIMENSION:
+    if max(base.size) > max_dimension:
         # Phone photos routinely come in at 3000-4000px+ on the long edge --
         # far more resolution than OCR needs, and every step below (rotate,
         # filter, resize, and Tesseract's own per-pixel work) scales with
         # pixel count. Capping this up front is the single biggest lever on
         # both processing time and memory for a real-world photo.
-        ratio = MAX_LABEL_OCR_DIMENSION / max(base.size)
+        ratio = max_dimension / max(base.size)
         base = base.resize(
             (max(1, round(base.width * ratio)), max(1, round(base.height * ratio))),
             Image.Resampling.LANCZOS,
@@ -2380,8 +2483,16 @@ def scan_label_file_text(image_path: str):
             return scan_label_with_google_vision(image_path)
         except Exception:
             # A configured key doesn't mean a working one (expired, over
-            # quota, revoked...). Fall back to local Tesseract rather than
+            # quota, revoked...). Fall back to local OCR rather than
             # taking label scanning down entirely whenever that happens.
+            if not (rapidocr_scan_enabled() or tesseract_scan_enabled()):
+                raise
+
+    if rapidocr_scan_enabled():
+        try:
+            return scan_label_with_rapidocr(image_path)
+        except Exception:
+            app.logger.warning("RapidOCR failed on a label photo; trying Tesseract.", exc_info=True)
             if not tesseract_scan_enabled():
                 raise
 

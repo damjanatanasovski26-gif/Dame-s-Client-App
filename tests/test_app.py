@@ -1593,5 +1593,45 @@ class TrainerAppTests(unittest.TestCase):
             food = db.session.get(FoodItem, food_id)
             self.assertEqual((food.nutrition_basis, food.serving_label, food.serving_grams, food.calories_per_100g), ("serving", "spoon", 15, 20))
 
+    # ----- Label OCR (RapidOCR) -----
+    def test_mixed_alphabet_words_are_unified_for_the_parser(self):
+        from app import unify_word_scripts
+        # OCR returned a Cyrillic К and о inside the Latin "Karbohidrate", and Latin a/c in "Маcти".
+        self.assertEqual(unify_word_scripts("Кarbоhidrate 4.0g"), "Karbohidrate 4.0g")
+        self.assertEqual(unify_word_scripts("Mаcти"), "Масти")
+        self.assertEqual(unify_word_scripts("Протеини/Proteina 2,9g"), "Протеини/Proteina 2,9g")
+
+    def test_tilted_label_rows_pair_names_with_their_values(self):
+        from app import ocr_boxes_to_lines
+        # Box positions OCR found on a yogurt cup photographed at an angle: the row names
+        # slope upwards, the values sit in a straight column on the right.
+        raw = [
+            (1706, 467, 1810, 465, 31, "230kJ/54kcal"), (1191, 512, 1421, 488, 36, "Energija/Енергија/Energji"),
+            (1779, 497, 1810, 497, 27, "0g"), (1196, 540, 1379, 521, 32, "Masti/Масти/Yndyre"),
+            (1762, 550, 1810, 550, 36, "4.0g"), (1760, 581, 1806, 581, 32, "4.0g"),
+            (1208, 592, 1643, 561, 33, "Ugljeni hidrati/Јаглени хидрати/Karbohidrate"),
+            (1759, 609, 1803, 609, 33, "9.5g"), (1213, 615, 1564, 596, 35, "od kojih šećeri/од кои шеќери"),
+            (1217, 642, 1466, 632, 35, "Proteini/Протеини/Proteina"), (1764, 643, 1797, 643, 21, "0,1g"),
+            (1222, 668, 1340, 668, 32, "So/Сол/Kripë"),
+        ]
+        boxes = [[[x0, y0], [x1, y1], [x1, y1 + h], [x0, y0 + h]] for x0, y0, x1, y1, h, _ in raw]
+        text = ocr_boxes_to_lines(boxes, [r[-1] for r in raw])
+        self.assertIn("Proteini/Протеини/Proteina  9.5g", text)
+        self.assertEqual(parse_label_text(text), {"calories": 54.0, "protein": 9.5, "carbs": 4.0, "fat": 0.0})
+
+    def test_label_scan_prefers_rapidocr_and_falls_back_to_tesseract(self):
+        import app as app_module
+        with patch.object(app_module, "google_vision_enabled", return_value=False), \
+             patch.object(app_module, "rapidocr_scan_enabled", return_value=True), \
+             patch.object(app_module, "tesseract_scan_enabled", return_value=True), \
+             patch.object(app_module, "scan_label_with_rapidocr", return_value="rapid text") as rapid, \
+             patch.object(app_module, "scan_label_image_text", return_value="tesseract text") as tess, \
+             patch.object(app_module.Image, "open") as image_open:
+            image_open.return_value.__enter__.return_value = object()
+            self.assertEqual(scan_label_file_text("label.jpg"), "rapid text")
+            tess.assert_not_called()
+            rapid.side_effect = RuntimeError("model failed")
+            self.assertEqual(scan_label_file_text("label.jpg"), "tesseract text")
+
 if __name__ == "__main__":
     unittest.main()
