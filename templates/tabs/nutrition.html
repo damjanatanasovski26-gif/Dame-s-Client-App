@@ -326,6 +326,7 @@
       "of": t("of {n}"),
       "scanning": t("Reading the label…"),
       "scan_off": t("Label scanning isn't set up yet."),
+      "scan_slow": t("Reading the label took too long. Type the values, or try a closer, sharper photo."),
       "custom_title": t("Custom food"),
       "scan_title": t("Check the label"),
       "none_found": t("No nutrition label found"),
@@ -372,7 +373,7 @@
     const fmtInt = function (n) { return Math.round(Number(n) || 0).toLocaleString("en-US"); };
     const r1 = function (n) { return Math.round((Number(n) || 0) * 10) / 10; };
 
-    function toast(text, tone) {
+    function toast(text, tone, ms) {
       document.querySelectorAll(".ui-toast[data-nutri]").forEach(function (el) { el.remove(); });
       const el = document.createElement("div");
       el.className = "ui-toast" + (tone === "bad" ? " ui-toast--bad" : "");
@@ -380,7 +381,7 @@
       el.dataset.nutri = "1";
       el.textContent = text;
       root.parentNode.insertBefore(el, root);
-      window.setTimeout(function () { el.remove(); }, 3200);
+      if (ms !== 0) window.setTimeout(function () { el.remove(); }, ms || 3200); // 0: until the next toast
     }
 
     async function json(resp) {
@@ -728,18 +729,47 @@
         scanInput.click();
       });
     });
+    // Camera photos are 4-5 MB; the server reads at most 2400 px anyway, so send a smaller JPEG
+    // (faster on mobile data). Anything that goes wrong here just sends the original.
+    function shrinkPhoto(file) {
+      if (!window.createImageBitmap || !file.type || file.type.indexOf("image/") !== 0) return Promise.resolve(file);
+      return createImageBitmap(file).then(function (bmp) {
+        const scale = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+        if (scale === 1 && file.size < 2500000) return file;
+        const c = document.createElement("canvas");
+        c.width = Math.round(bmp.width * scale);
+        c.height = Math.round(bmp.height * scale);
+        c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+        return new Promise(function (resolve) { c.toBlob(function (b) { resolve(b || file); }, "image/jpeg", 0.9); });
+      }).catch(function () { return file; });
+    }
+
     scanInput && scanInput.addEventListener("change", function () {
       if (!scanInput.files || !scanInput.files[0]) return;
       close("foodPickSheet");
-      toast(T.scanning);
-      fetch(scanForm.action, { method: "POST", body: new FormData(scanForm), headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" })
+      toast(T.scanning, null, 0);
+      const controller = window.AbortController ? new AbortController() : null;
+      const timer = controller ? window.setTimeout(function () { controller.abort(); }, 90000) : null;
+      shrinkPhoto(scanInput.files[0])
+        .then(function (photo) {
+          const body = new FormData(scanForm);
+          body.set("label_photo", photo, "label.jpg");
+          return fetch(scanForm.action, { method: "POST", body: body, headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin", signal: controller ? controller.signal : undefined });
+        })
         .then(json)
         .then(function (data) {
           fillReview(data.draft || {}, data.label_found === false ? "missing" : "scan");
           open("foodReviewSheet");
-          if (data.message) toast(data.message, data.label_found === false ? "bad" : "good");
+          toast(data.message || "", data.label_found === false ? "bad" : "good");
+          if (!data.message) document.querySelectorAll(".ui-toast[data-nutri]").forEach(function (el) { el.remove(); });
         })
-        .catch(function (err) { toast(err.message, "bad"); });
+        .catch(function (err) {
+          // Never leave the client waiting on nothing: open the form so they can type the label.
+          fillReview({}, "manual");
+          open("foodReviewSheet");
+          toast(err && err.name === "AbortError" ? T.scan_slow : (err.message || T.failed), "bad", 6000);
+        })
+        .finally(function () { if (timer) window.clearTimeout(timer); });
     });
 
     // ----- Barcode scanner -----

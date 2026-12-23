@@ -24,6 +24,7 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from math import ceil
 from werkzeug.utils import secure_filename
+import time
 import uuid
 
 import i18n
@@ -948,17 +949,17 @@ MEASUREMENT_FIELDS = [
 MEAL_TYPES = ("breakfast", "lunch", "dinner", "snack")
 LABEL_REGEX_PATTERNS = {
     "calories": [
-        r"(?:energy|energia|energjia|vlera\s+energjetike|energetska\s+vrednost|\u0435\u043d\u0435\u0440\u0433\u0438\u0458\u0430|\u0435\u043d\u0435\u0440\u0433\u0435\u0442\u0441\u043a\u0430\s+\u0432\u0440\u0435\u0434\u043d\u043e\u0441\u0442)[^\n\r]{0,50}?(\d+(?:[.,]\d+)?)\s*kcal",
+        r"(?:energy|energia|energjia|energie|brennwert|vlera\s+energjetike|energetska\s+vrednost|\u0435\u043d\u0435\u0440\u0433\u0438\u0458\u0430|\u0435\u043d\u0435\u0440\u0433\u0435\u0442\u0441\u043a\u0430\s+\u0432\u0440\u0435\u0434\u043d\u043e\u0441\u0442)[^\n\r]{0,50}?(\d+(?:[.,]\d+)?)\s*kcal",
         r"(\d+(?:[.,]\d+)?)\s*kcal",
     ],
     "protein": [
-        r"(?:protein(?:s)?|proteina|proteini|\u0431\u0435\u043b\u043a\u043e\u0432\u0438\u043d\u0438|\u043f\u0440\u043e\u0442\u0435\u0438\u043d\u0438)[^\n\r]{0,40}?(\d+(?:[.,]\d+)?)\s*g",
+        r"(?:protein(?:s)?|proteina|proteini|eiwei(?:\u00df|ss|s|b)|bjelan\u010devine|\u0431\u0435\u043b\u043a\u043e\u0432\u0438\u043d\u0438|\u043f\u0440\u043e\u0442\u0435\u0438\u043d\u0438)[^\n\r]{0,40}?(\d+(?:[.,]\d+)?)\s*g",
     ],
     "carbs": [
-        r"(?:carbohydrate(?:s)?|carbs|karbohidrate(?:t)?|ugljeni\s+hidrati|\u0458\u0430\u0433\u043b\u0435\u0445\u0438\u0434\u0440\u0430\u0442\u0438)[^\n\r]{0,40}?(\d+(?:[.,]\d+)?)\s*g",
+        r"(?:carbohydrate(?:s)?|carbs|karbohidrate(?:t)?|ugljeni\s+hidrati|ugljikohidrati|kohlenhydrate|\u0458\u0430\u0433\u043b\u0435\u0445\u0438\u0434\u0440\u0430\u0442\u0438)[^\n\r]{0,40}?(\d+(?:[.,]\d+)?)\s*g",
     ],
     "fat": [
-        r"(?:fat|fats|yndyr(?:e|a|na)|yndyr\u00eb|yndyrna|mast(?:i)?|\u043c\u0430\u0441\u0442\u0438)[^\n\r]{0,40}?(\d+(?:[.,]\d+)?)\s*g",
+        r"(?:fat|fats|fett|yndyr(?:e|a|na)|yndyr\u00eb|yndyrna|mast(?:i)?|\u043c\u0430\u0441\u0442\u0438)[^\n\r]{0,40}?(\d+(?:[.,]\d+)?)\s*g",
     ],
 }
 RAW_INGREDIENT_LIBRARY = [
@@ -1282,7 +1283,9 @@ def scan_label_with_rapidocr(image_path: str):
         # Higher than Tesseract's cap: small print on cups loses its decimal points at 1800 px.
         base = prepare_label_base_image(image, RAPIDOCR_MAX_DIMENSION).convert("RGB")
     best = ""
-    # Upright first; a label photographed sideways (a cup held on its side) is turned both ways.
+    # Upright first; a label photographed sideways (a cup held on its side) is turned both ways,
+    # but only when the first pass found hardly any level lines of text: a photo that is
+    # simply not a label shouldn't cost three passes.
     for angle in (0, 90, 270):
         variant = base if angle == 0 else base.rotate(angle, expand=True)
         result = engine(np.array(variant))
@@ -1291,7 +1294,16 @@ def scan_label_with_rapidocr(image_path: str):
             return text
         if len(text) > len(best):
             best = text
+        if angle == 0 and count_level_text_boxes(result.boxes) >= 8:
+            break
     return best
+
+
+def count_level_text_boxes(boxes) -> int:
+    """Boxes clearly wider than tall: lines of text that read left to right in this orientation."""
+    if boxes is None:
+        return 0
+    return sum(1 for box in boxes if abs(box[1][0] - box[0][0]) > 2.5 * max(abs(box[3][1] - box[0][1]), 1))
 
 
 def label_scan_enabled():
@@ -1893,12 +1905,14 @@ def line_has_any(line: str, keywords: tuple[str, ...]):
 
 def extract_macro_values_from_line(line: str):
     values = []
-    candidates = re.findall(r"([0-9OIl!|BS.,\s]{1,8})\s*(?:g|q|9|\u0433|\u0431)\b", line, re.IGNORECASE)
+    # Letters stand in for misread digits (O->0, B->8...) but a number never starts inside a
+    # word: "EiweiB 0,5g" is 0.5, not the "B" of Eiweiß glued on.
+    candidates = re.findall(r"(?<![^\W\d_])([0-9OIl!|BS.,\s]{1,8})\s*(?:g|q|9|\u0433|\u0431)\b", line, re.IGNORECASE)
     for candidate in reversed(candidates):
         value = clean_ocr_number(candidate)
         if value is not None:
             values.append(value)
-    fallback = re.search(r"([0-9OIl!|BSb.,\s]{1,8})\s*$", line, re.IGNORECASE)
+    fallback = re.search(r"(?<![^\W\d_])([0-9OIl!|BSb.,\s]{1,8})\s*$", line, re.IGNORECASE)
     if fallback:
         value = clean_ocr_number(fallback.group(1))
         if value is not None:
@@ -2117,19 +2131,19 @@ def classify_nutrition_row(row: str):
     text = (row or "").lower()
     if "nutrition facts" in text:
         return None
-    if line_has_any(text, ("saturated", "saturates", "\u0437\u0430\u0441\u0438\u0442", "ngop")):
+    if line_has_any(text, ("saturated", "saturates", "\u0437\u0430\u0441\u0438\u0442", "ngop", "zasi\u0107", "zasic", "ges\u00e4ttigt", "gesattigt")):
         return "saturated_fat"
-    if line_has_any(text, ("sugar", "sugars", "\u0448\u0435\u045c\u0435\u0440", "sheqer")):
+    if line_has_any(text, ("sugar", "sugars", "\u0448\u0435\u045c\u0435\u0440", "sheqer", "\u0161e\u0107er", "secer", "zucker")):
         return "sugars"
-    if line_has_any(text, ("energy", "energia", "energjia", "\u0435\u043d\u0435\u0440\u0433", "kcal")):
+    if line_has_any(text, ("energy", "energia", "energjia", "energie", "brennwert", "\u0435\u043d\u0435\u0440\u0433", "kcal")):
         return "calories"
-    if line_has_any(text, ("protein", "proteina", "proteini", "\u043f\u0440\u043e\u0442\u0435\u0438\u043d", "\u0440\u043e\u0442\u0435\u0438\u043d")):
+    if line_has_any(text, ("protein", "proteina", "proteini", "\u043f\u0440\u043e\u0442\u0435\u0438\u043d", "\u0440\u043e\u0442\u0435\u0438\u043d", "eiwei", "bjelan\u010d", "bjelanc")):
         return "protein"
-    if line_has_any(text, ("carb", "karbo", "ugljeni", "jagle", "\u0458\u0430\u0433\u043b\u0435", "\u0458armex")):
+    if line_has_any(text, ("carb", "karbo", "ugljeni", "ugljik", "jagle", "\u0458\u0430\u0433\u043b\u0435", "\u0458armex", "kohlenhydrat")):
         return "carbs"
-    if re.search(r"\b(?:fat|fats|masti|mactu|macru|mast\w*|yndyr\w*)\b|\u043c\u0430\u0441\u0442\u0438", text):
+    if re.search(r"\b(?:fat|fats|fett|masti|masno\w*|mactu|macru|mast\w*|yndyr\w*)\b|\u043c\u0430\u0441\u0442\u0438", text):
         return "fat"
-    if line_has_any(text, ("salt", "sol", "\u0441\u043e\u043b")):
+    if line_has_any(text, ("salt", "sol", "salz", "\u0441\u043e\u043b")):
         return "salt"
     return None
 
@@ -2276,13 +2290,16 @@ def has_nutrition_label_anchor(label_text: str):
     text = (label_text or "").lower()
     return bool(
         re.search(r"\bnutrition\s+facts?\b", text)
-        or re.search(r"\bper\s*100\s*g\b|\b100\s*g\b", text)
+        or re.search(r"\bper\s*100\s*g\b|\b100\s*(?:g|ml)\b", text)
         or line_has_any(text, (
             "energy",
             "energia",
             "energjia",
             "vlera energ",
             "nutrit",
+            "n\u00e4hrwert",
+            "nahrwert",
+            "energie",
             "\u043d\u0443\u0442\u0440\u0438\u0442",
             "\u0435\u043d\u0435\u0440\u0433",
         ))
@@ -2490,7 +2507,12 @@ def scan_label_file_text(image_path: str):
 
     if rapidocr_scan_enabled():
         try:
-            return scan_label_with_rapidocr(image_path)
+            started = time.monotonic()
+            text = scan_label_with_rapidocr(image_path)
+            elapsed = time.monotonic() - started
+            if elapsed > 20:  # the phone gives up at 90 s; show slow scans in the Railway logs
+                app.logger.warning("Slow label OCR (RapidOCR): %.1fs, %d characters", elapsed, len(text))
+            return text
         except Exception:
             app.logger.warning("RapidOCR failed on a label photo; trying Tesseract.", exc_info=True)
             if not tesseract_scan_enabled():

@@ -612,6 +612,7 @@ MK = {
     "The live camera isn't available here. Take a photo of the barcode or type the number.": "Камерата не е достапна тука. Фотографирај го баркодот или внеси го бројот.",
     "Camera access is blocked. Allow it in your browser settings, or take a photo of the barcode.": "Пристапот до камерата е блокиран. Дозволи го во поставките на прелистувачот или фотографирај го баркодот.",
     "No barcode found in that photo. Try again closer, with the barcode flat and sharp.": "Нема баркод на фотографијата. Обиди се поблиску, со рамен и јасен баркод.",
+    "Reading the label took too long. Type the values, or try a closer, sharper photo.": "Читањето на етикетата трае предолго. Внеси ги вредностите или пробај со поблиска и појасна фотографија.",
     # Servings
     "Nutrition values are": "Нутритивните вредности се",
     "Per 100 g": "На 100 g",

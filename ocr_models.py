@@ -5,10 +5,19 @@ the whole app: `python -c "import ocr_models; ocr_models.warm_up()"`.
 """
 
 
+import os
+
+# onnxruntime otherwise starts one thread per core it can see; in a Railway container that
+# is the host's core count, shared with other tenants and with the second gunicorn worker.
+OCR_THREADS = int(os.environ.get("OCR_THREADS", "2"))
+
+
 def build_engine():
     from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
 
     return RapidOCR(params={
+        "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS,
+        "EngineConfig.onnxruntime.inter_op_num_threads": 1,
         "Det.ocr_version": OCRVersion.PPOCRV5,
         "Det.model_type": ModelType.MOBILE,
         "Rec.ocr_version": OCRVersion.PPOCRV5,

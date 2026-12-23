@@ -1633,5 +1633,15 @@ class TrainerAppTests(unittest.TestCase):
             rapid.side_effect = RuntimeError("model failed")
             self.assertEqual(scan_label_file_text("label.jpg"), "tesseract text")
 
+    def test_parse_label_text_reads_german_label(self):
+        # OCR of a German almond drink label ("EiweiB" is how OCR reads Eiweiß).
+        text = (
+            "Durchschnittliche\nNährwerte  pro 100 ml\nEnergie  59 kJ\n14 kcal\nFett  1,2g\n"
+            "davon gesättigte Fettsäuren  0,1g\nKohlenhydrate  <0,5g\ndavon Zucker  0g\nEiweiB  0,5g\nSalz  0,11g\n"
+            "Lebensweg 1, D-59269 Beckum"
+        )
+        self.assertEqual(parse_label_text(text), {"calories": 14.0, "protein": 0.5, "carbs": 0.5, "fat": 1.2})
+        self.assertTrue(is_probable_nutrition_label(text))
+
 if __name__ == "__main__":
     unittest.main()
