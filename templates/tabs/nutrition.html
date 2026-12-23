@@ -779,7 +779,11 @@
         .then(function (data) {
           close("barcodeSheet");
           if (data.status === "found") {
-            selectFood(data.food);
+            const f = data.food; // server names (protein, has_serving...) -> the shape selectFood() expects
+            selectFood(foodFromData({
+              id: f.id, name: f.name, kcal: f.kcal, protein: f.protein, carbs: f.carbs, fat: f.fat,
+              basis: f.basis, hasServing: f.has_serving, servingLabel: f.serving_label, servingGrams: f.serving_grams,
+            }));
           } else {
             fillReview(data.draft || { barcode: code }, "barcode");
             open("foodReviewSheet");
