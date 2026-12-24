@@ -614,6 +614,14 @@ MK = {
     "No barcode found in that photo. Try again closer, with the barcode flat and sharp.": "Нема баркод на фотографијата. Обиди се поблиску, со рамен и јасен баркод.",
     "Reading the label took too long. Type the values, or try a closer, sharper photo.": "Читањето на етикетата трае предолго. Внеси ги вредностите или пробај со поблиска и појасна фотографија.",
     "Diary entry updated.": "Запис во дневникот е ажуриран.",
+    # Coach's own tracking
+    "My nutrition": "Моја исхрана",
+    "My progress": "Мој напредок",
+    "Your own tracking": "Твое следење",
+    "Today: {kcal} kcal": "Денес: {kcal} kcal",
+    "Log your own food each day": "Запишувај ја својата храна секој ден",
+    "Latest weight: {kg} kg": "Последна тежина: {kg} kg",
+    "Weight, measurements and photos": "Тежина, мерења и фотографии",
     "Ate more? Change the amount, or add the same again.": "Изеде повеќе? Промени ја количината или додај уште толку.",
     # Servings
     "Nutrition values are": "Нутритивните вредности се",

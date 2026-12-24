@@ -9,11 +9,21 @@
   "payments": t("Payments"),
   "me": t("Me"),
 } %}
-{% set title = client.name if is_admin else (view_titles.get(tab) or t("Today")) %}
+{% set my_titles = {"nutrition": t("My nutrition"), "stats": t("My progress")} %}
+{% set title = my_titles.get(tab) if is_personal else (client.name if is_admin else (view_titles.get(tab) or t("Today"))) %}
 {% set overview_url = url_for('client_profile', client_id=client.id) %}
 
 {% block content %}
-{% if is_admin %}
+{% if is_personal %}
+  {# The coach's own tracking, opened from Settings: just their nutrition and progress. #}
+  {{ top(my_titles.get(tab), back_href=url_for('settings_page')) }}
+  <nav class="ui-subnav" aria-label="{{ t('Sections') }}">
+    {% for key, label in (("nutrition", t("Nutrition")), ("stats", t("Progress"))) %}
+      <a href="{{ url_for('client_profile', client_id=client.id, tab=key) }}" data-ds-nav
+         class="{{ 'is-active' if tab == key }}"{% if tab == key %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+{% elif is_admin %}
   {# Coach: the client's name is the one title on every one of their pages; the row below switches section. #}
   {% call top(client.name, back_href=url_for('index'), eyebrow=client_activity) %}
     <a class="ui-iconbtn" href="{{ url_for('message_thread', client_id=client.id) }}" data-ds-nav aria-label="{{ t('Message {name}', name=first_name) }}">{{ icon("chat") }}</a>

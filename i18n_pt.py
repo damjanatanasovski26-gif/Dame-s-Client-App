@@ -605,6 +605,14 @@ PT = {
     "No barcode found in that photo. Try again closer, with the barcode flat and sharp.": "Nenhum código de barras na foto. Tente mais perto, com o código reto e nítido.",
     "Reading the label took too long. Type the values, or try a closer, sharper photo.": "A leitura do rótulo demorou demais. Digite os valores ou tente uma foto mais próxima e nítida.",
     "Diary entry updated.": "Registro do diário atualizado.",
+    # Coach's own tracking
+    "My nutrition": "Minha nutrição",
+    "My progress": "Meu progresso",
+    "Your own tracking": "Seu acompanhamento",
+    "Today: {kcal} kcal": "Hoje: {kcal} kcal",
+    "Log your own food each day": "Registre sua própria alimentação todo dia",
+    "Latest weight: {kg} kg": "Último peso: {kg} kg",
+    "Weight, measurements and photos": "Peso, medidas e fotos",
     "Ate more? Change the amount, or add the same again.": "Comeu mais? Altere a quantidade ou adicione o mesmo de novo.",
     # Servings
     "Nutrition values are": "Os valores nutricionais são",

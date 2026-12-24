@@ -1706,5 +1706,72 @@ class TrainerAppTests(unittest.TestCase):
         with app.app_context():
             self.assertEqual(db.session.get(FoodLogEntry, other_log).calories, 250)
 
+    # ----- The coach's own nutrition and progress -----
+    def _coach_with_client(self):
+        client_id = self._create_client(name="Real Client")
+        self._create_user("real_user", "pass123", client_id=client_id)
+        self._create_user("coach", "pass123", role="admin")
+        self._login("coach", "pass123")
+        return client_id
+
+    def test_coach_opens_own_nutrition_from_settings(self):
+        self._coach_with_client()
+        settings = self.client.get("/settings").data
+        self.assertIn(b"My nutrition", settings)
+        self.assertIn(b"/me/nutrition", settings)
+        resp = self.client.get("/me/nutrition")
+        self.assertEqual(resp.status_code, 302)
+        with app.app_context():
+            mine = Client.query.filter(Client.owner_user_id.isnot(None)).one()
+            mine_id = mine.id
+        self.assertIn(f"/client/{mine_id}?tab=nutrition", resp.headers["Location"])
+        self.client.get("/me/progress")  # the same record, not a second one
+        with app.app_context():
+            self.assertEqual(Client.query.filter(Client.owner_user_id.isnot(None)).count(), 1)
+        page = self.client.get(f"/client/{mine_id}?tab=nutrition").data
+        self.assertIn(b"My nutrition", page)
+        self.assertNotIn(b"Delete client", page)
+        # Only nutrition and progress; other sections lead back to nutrition.
+        self.assertIn("tab=nutrition", self.client.get(f"/client/{mine_id}?tab=payments").headers["Location"])
+        self.assertEqual(self.client.get(f"/client/{mine_id}?tab=stats").status_code, 200)
+
+    def test_coach_logs_own_food_and_sees_it_in_settings(self):
+        self._coach_with_client()
+        self.client.get("/me/nutrition")
+        with app.app_context():
+            mine_id = Client.query.filter(Client.owner_user_id.isnot(None)).one().id
+            food = FoodItem(name="Oats", source="custom", calories_per_100g=380, protein_per_100g=13, carbs_per_100g=60, fat_per_100g=7)
+            db.session.add(food); db.session.commit(); food_id = food.id
+        resp = self.client.post(f"/client/{mine_id}/nutrition/log-food-ajax", data={
+            "food_id": str(food_id), "amount": "100", "unit": "g", "meal_type": "breakfast", "logged_for": local_today().isoformat(),
+        })
+        self.assertTrue(resp.get_json()["success"], resp.data)
+        self.assertIn(b"380 kcal", self.client.get("/settings").data)
+
+    def test_coach_record_is_kept_out_of_client_lists(self):
+        self._coach_with_client()
+        self.client.get("/me/nutrition")
+        mine_name = "Coach Own Record"
+        with app.app_context():
+            Client.query.filter(Client.owner_user_id.isnot(None)).one().name = mine_name
+            db.session.commit()
+        home = self.client.get("/").data.decode()
+        self.assertIn("Real Client", home)
+        self.assertNotIn(mine_name, home)
+        self.assertNotIn(mine_name, self.client.get("/export/clients.csv").data.decode())
+        self.assertNotIn(mine_name, self.client.get("/messages").data.decode())
+
+    def test_clients_cannot_open_the_coach_record(self):
+        self._coach_with_client()
+        self.client.get("/me/nutrition")
+        with app.app_context():
+            mine_id = Client.query.filter(Client.owner_user_id.isnot(None)).one().id
+        self.client.get("/logout")
+        self._login("real_user", "pass123")
+        self.assertEqual(self.client.get(f"/client/{mine_id}?tab=nutrition").status_code, 403)
+        self.assertNotEqual(self.client.get("/me/nutrition").status_code, 200)
+        with app.app_context():
+            self.assertEqual(Client.query.filter(Client.owner_user_id.isnot(None)).count(), 1)
+
 if __name__ == "__main__":
     unittest.main()

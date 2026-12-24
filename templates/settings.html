@@ -7,6 +7,28 @@
 
 {{ flash(msg, err) }}
 
+<section class="ui-card" aria-labelledby="mineTitle">
+  <span class="ui-label" id="mineTitle">{{ t("Your own tracking") }}</span>
+  <div class="ui-rows">
+    <a class="ui-row" href="{{ url_for('my_tracking', section='nutrition') }}" data-ds-nav>
+      <span class="ui-section__icon">{{ icon("food") }}</span>
+      <span class="ui-row__main">
+        <span class="ui-row__title">{{ t("My nutrition") }}</span>
+        <span class="ui-row__sub">{{ t("Today: {kcal} kcal", kcal="{:,}".format(my_kcal)) if my_kcal else t("Log your own food each day") }}</span>
+      </span>
+      <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+    </a>
+    <a class="ui-row" href="{{ url_for('my_tracking', section='progress') }}" data-ds-nav>
+      <span class="ui-section__icon">{{ icon("trend") }}</span>
+      <span class="ui-row__main">
+        <span class="ui-row__title">{{ t("My progress") }}</span>
+        <span class="ui-row__sub">{{ t("Latest weight: {kg} kg", kg=(my_weight|round(1))) if my_weight else t("Weight, measurements and photos") }}</span>
+      </span>
+      <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+    </a>
+  </div>
+</section>
+
 <section class="ui-card" aria-labelledby="langTitle">
   <div class="ui-card__head">
     <span class="ui-label" id="langTitle">{{ t("Language") }}</span>

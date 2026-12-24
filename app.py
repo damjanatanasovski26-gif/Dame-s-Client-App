@@ -519,6 +519,9 @@ class Client(db.Model):
     created_at = db.Column(db.DateTime, default=utc_now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     daily_calorie_target = db.Column(db.Integer, nullable=True)
+    # Set on the coach's own record (their nutrition and progress), never on a client.
+    # Such a record is kept out of client lists, reminders, chats and exports.
+    owner_user_id = db.Column(db.Integer, nullable=True, unique=True, index=True)
 
     # rollover system
     rollover_bonus = db.Column(db.Integer, default=0)  # bonus sessions for a specific next week
@@ -920,6 +923,23 @@ def current_user():
 def can_use_budget(user=None):
     user = user or current_user()
     return bool(user and (user.role == "admin" or user.budget_access))
+
+
+def coached_clients():
+    """Client records of actual clients: not the coach's own tracking record."""
+    return Client.query.filter(Client.owner_user_id.is_(None))
+
+
+def personal_client_for(user, create=False):
+    """The coach's own record for logging their food and progress."""
+    if not user or user.role != "admin":
+        return None
+    client = Client.query.filter_by(owner_user_id=user.id).first()
+    if not client and create:
+        client = Client(name=app.config["COACH_NAME"] or user.username, owner_user_id=user.id, is_active=True)
+        db.session.add(client)
+        db.session.commit()
+    return client
 
 
 def parse_ddmmyyyy(s: str):
@@ -3539,7 +3559,7 @@ def send_push_subscription(subscription: PushSubscription, payload: dict):
 def send_due_payment_reminders(*, dry_run: bool = False):
     today = local_today()
     stats = {"checked": 0, "eligible": 0, "sent": 0, "skipped": 0, "failed": 0, "inactive": 0}
-    clients = Client.query.filter_by(is_active=True).order_by(Client.id.asc()).all()
+    clients = coached_clients().filter_by(is_active=True).order_by(Client.id.asc()).all()
 
     for client in clients:
         stats["checked"] += 1
@@ -3608,7 +3628,7 @@ def send_daily_weight_reminders(*, dry_run: bool = False):
     today = local_today()
     reminder_key = "daily_weight"
     stats = {"checked": 0, "eligible": 0, "sent": 0, "skipped": 0, "failed": 0, "inactive": 0}
-    clients = Client.query.filter_by(is_active=True).order_by(Client.id.asc()).all()
+    clients = coached_clients().filter_by(is_active=True).order_by(Client.id.asc()).all()
 
     for client in clients:
         stats["checked"] += 1
@@ -3886,9 +3906,9 @@ def index():
         return redirect(url_for("client_profile", client_id=cid))
 
     show_inactive = truthy(request.args.get("show_inactive", "0"))
-    clients_query = Client.query.order_by(Client.name.asc())
+    clients_query = coached_clients().order_by(Client.name.asc())
     clients = clients_query.all() if show_inactive else clients_query.filter_by(is_active=True).all()
-    hidden_clients_count = Client.query.filter_by(is_active=False).count()
+    hidden_clients_count = coached_clients().filter_by(is_active=False).count()
     today = local_today()
 
     client_rows = []
@@ -3955,13 +3975,35 @@ def index():
 def settings_page():
     if not is_admin():
         return redirect(url_for("client_profile", client_id=current_client_id(), tab="me"))
+    user = current_user()
+    personal = personal_client_for(user)
+    my_kcal = my_weight = None
+    if personal:
+        my_kcal = round(db.session.query(func.coalesce(func.sum(FoodLogEntry.calories), 0))
+                        .filter(FoodLogEntry.client_id == personal.id, FoodLogEntry.logged_for == local_today()).scalar() or 0)
+        last = (Measurement.query.filter_by(client_id=personal.id).filter(Measurement.weight.isnot(None))
+                .order_by(Measurement.date.desc()).first())
+        my_weight = last.weight if last else None
     return render_template(
         "settings.html",
-        admin_user=current_user(),
+        admin_user=user,
+        personal=personal,
+        my_kcal=my_kcal,
+        my_weight=my_weight,
         err=request.args.get("err"),
         msg=request.args.get("msg"),
         nav="settings",
     )
+
+
+@app.route("/me/<any(nutrition, progress):section>")
+@login_required
+def my_tracking(section):
+    """The coach's own nutrition and progress, on a record made the first time."""
+    if not is_admin():
+        return redirect(url_for("client_profile", client_id=current_client_id(), tab="nutrition" if section == "nutrition" else "stats"))
+    client = personal_client_for(current_user(), create=True)
+    return redirect(url_for("client_profile", client_id=client.id, tab="nutrition" if section == "nutrition" else "stats"))
 
 
 @app.route("/admin/budget")
@@ -3980,7 +4022,7 @@ def budget_tracker():
     month_payment_count = 0
     if is_admin():
         today = local_today()
-        for c in Client.query.filter_by(is_active=True).order_by(Client.name.asc()).all():
+        for c in coached_clients().filter_by(is_active=True).order_by(Client.name.asc()).all():
             _spw, status = get_current_plan(c.id)
             if status and status["days_left"] <= 30 and not status["paused"]:
                 coming_due.append({"client": c, "status": status})
@@ -4099,6 +4141,9 @@ def client_profile(client_id):
             return "Forbidden", 403
 
     client = get_or_404(Client, client_id)
+    viewer = current_user()
+    if client.owner_user_id is not None and (not viewer or client.owner_user_id != viewer.id):
+        return "Forbidden", 403
     seed_reference_foods()
     tab = request.args.get("tab") or "overview"
     nutrition_date = min(parse_iso_date(request.args.get("nutrition_date")) or local_today(), nutrition_max_date())
@@ -4119,6 +4164,8 @@ def client_profile(client_id):
         tab = "overview"
     if is_admin() and tab == "me":
         tab = "overview"
+    if client.owner_user_id is not None and tab not in ("nutrition", "stats"):
+        return redirect(url_for("client_profile", client_id=client.id, tab="nutrition"))
     if not is_admin() and viewer and viewer.must_change_password and tab != "me":
         return redirect(url_for(
             "client_profile",
@@ -4375,7 +4422,9 @@ def client_profile(client_id):
         if a.status in ("requested", "confirmed") and a.scheduled_for >= now_local - timedelta(hours=2)
     ]
     days_since_weight = (local_today() - weight_latest.date.date()).days if weight_latest else None
-    if is_admin():
+    if client.owner_user_id is not None:
+        nav = "settings"  # the coach's own tracking is opened from Settings
+    elif is_admin():
         nav = "home"
     else:
         nav = {"overview": "today", "info": "today", "nutrition": "today", "stats": "progress", "me": "me"}.get(tab, "today")
@@ -4385,6 +4434,7 @@ def client_profile(client_id):
         client=client,
         tab=tab,
         nav=nav,
+        is_personal=client.owner_user_id is not None,
         upcoming_appointments=upcoming_appointments,
         days_since_weight=days_since_weight,
         active_goals=[g for g in goals if g.status == "active"],
@@ -4467,7 +4517,7 @@ def export_clients_csv():
     if not is_admin():
         return "Forbidden", 403
 
-    clients = Client.query.order_by(Client.created_at.desc()).all()
+    clients = coached_clients().order_by(Client.created_at.desc()).all()
     log_security_event("export_clients_csv", f"rows={len(clients)}")
     rows = [
         [
@@ -6365,7 +6415,7 @@ def last_seen_message_id(client_id: int):
 
 
 def build_inbox():
-    clients = Client.query.order_by(Client.name.asc()).all()
+    clients = coached_clients().order_by(Client.name.asc()).all()
     last_ids = dict(db.session.query(Message.client_id, func.max(Message.id)).group_by(Message.client_id).all())
     last_msgs = {m.client_id: m for m in Message.query.filter(Message.id.in_(list(last_ids.values()) or [0])).all()}
     unread = dict(
