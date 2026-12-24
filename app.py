@@ -622,6 +622,9 @@ SERVING_UNIT_ALIASES = {
 # Kitchen measures in ml: a food whose values are per 100 ml can always be logged in these.
 VOLUME_UNITS_ML = {"cup": 240, "tbsp": 15, "tsp": 5}
 FOOD_BASES = ("100g", "100ml", "serving")
+# Units any food can be logged in once the client says how much one is ("1 tbsp = 21 g").
+# The size is remembered per client and food (FoodUnitSize).
+GENERIC_UNITS = ("piece", "slice", "cup", "tbsp", "tsp", "scoop")
 
 
 def unit_display(name: str | None) -> str:
@@ -716,38 +719,166 @@ class FoodItem(db.Model):
             return []
         return [u for u in VOLUME_UNITS_ML if not (self.has_serving and self.serving_name == u)]
 
-    def portion(self, amount: float, unit: str):
+    def generic_units(self):
+        """Units that need the client to say how much one is: for a per-100-g food 1 tbsp = ? g,
+        for a per-100-ml food 1 g = ? ml or 1 piece = ? ml, for a per-unit food 1 slice = ? g."""
+        if self.per_serving:
+            return [] if self.serving_grams else ["g"]
+        units = ["g" if self.per_ml else "ml"] + [u for u in GENERIC_UNITS if not (self.per_ml and u in VOLUME_UNITS_ML)]
+        return [u for u in units if not (self.has_serving and u == self.serving_name)]
+
+    def portion(self, amount: float, unit: str, size: float | None = None):
         """(multiplier for the stored values, grams/ml or None) for amount x unit, or None if impossible.
 
-        unit is "g", "ml", "serving" (the food's own unit) or a kitchen measure ("cup", "tbsp", "tsp").
+        unit is "g", "ml", "serving" (the food's own unit), a kitchen measure ("cup", "tbsp", "tsp")
+        or another unit from generic_units(), which needs size: how much one is, in this food's
+        grams (per 100 g / per unit) or ml (per 100 ml).
         """
         if amount is None or amount <= 0:
             return None
-        if unit == "g":
-            if self.nutrition_basis == "100g":
-                return amount / 100, amount
-            if self.per_serving and self.serving_grams:
-                return amount / self.serving_grams, amount
-            return None  # per-unit food of unknown weight, or a liquid: grams mean nothing
-        if unit == "ml":
-            return (amount / 100, amount) if self.per_ml else None
+        if unit == "g" and self.nutrition_basis == "100g":
+            return amount / 100, amount
+        if unit == "g" and self.per_serving and self.serving_grams:
+            return amount / self.serving_grams, amount
+        if unit == "ml" and self.per_ml:
+            return amount / 100, amount
         if unit == "serving" and self.has_serving:
-            size = amount * self.serving_grams if self.serving_grams else None
+            measured = amount * self.serving_grams if self.serving_grams else None
             if self.per_serving:
-                return amount, size
-            return size / 100, size
+                return amount, measured
+            return measured / 100, measured
         if unit in self.volume_units():
             ml = amount * VOLUME_UNITS_ML[unit]
             return ml / 100, ml
+        if unit in self.generic_units() and size and size > 0:
+            if self.per_serving:  # grams of a per-unit food: size is the weight of one unit
+                return amount / size, amount
+            measured = amount * size
+            return measured / 100, measured
         return None
 
     def stored_unit(self, unit: str):
         """What a diary entry keeps as its unit: None for grams, else 'ml', a measure or this food's unit."""
         if unit == "g":
-            return None
+            return "g" if self.per_ml else None
         if unit == "serving":
             return self.serving_name[:80]
         return unit
+
+
+class FoodUnitSize(db.Model):
+    """How much one unit of a food is for a client: 1 tbsp of agave syrup = 21 g.
+    Given once when logging in that unit, then remembered."""
+    id = db.Column(db.Integer, primary_key=True)
+    food_id = db.Column(db.Integer, db.ForeignKey("food_item.id"), nullable=False, index=True)
+    client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
+    unit = db.Column(db.String(20), nullable=False)
+    size = db.Column(db.Float, nullable=False)  # grams, or ml for a per-100-ml food
+    updated_at = db.Column(db.DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+    __table_args__ = (db.UniqueConstraint("food_id", "client_id", "unit", name="uq_food_unit_size"),)
+
+
+def food_unit_sizes(client_id: int, food_ids=None):
+    """{food_id: {unit: size}} remembered for a client."""
+    q = FoodUnitSize.query.filter_by(client_id=client_id)
+    if food_ids is not None:
+        q = q.filter(FoodUnitSize.food_id.in_(list(food_ids) or [0]))
+    sizes = {}
+    for row in q.all():
+        sizes.setdefault(row.food_id, {})[row.unit] = row.size
+    return sizes
+
+
+def remember_unit_size(client_id: int, food_id: int, unit: str, size: float):
+    row = FoodUnitSize.query.filter_by(client_id=client_id, food_id=food_id, unit=unit).first()
+    if row:
+        row.size = size
+    else:
+        db.session.add(FoodUnitSize(client_id=client_id, food_id=food_id, unit=unit, size=size))
+
+
+# ----- Supplements: logged in pills, apart from food (no calories, not in food search) -----
+COMMON_SUPPLEMENTS = (
+    ("creatine", "Creatine"), ("vitamin_d3", "Vitamin D3"), ("vitamin_d3_k2", "Vitamin D3 + K2"),
+    ("fish_oil", "Fish oil (Omega-3)"), ("vitamin_c", "Vitamin C"), ("magnesium", "Magnesium"),
+    ("zinc", "Zinc"), ("zma", "ZMA"), ("multivitamin", "Multivitamin"), ("vitamin_b12", "Vitamin B12"),
+    ("b_complex", "Vitamin B complex"), ("iron", "Iron"), ("calcium", "Calcium"), ("potassium", "Potassium"),
+    ("electrolytes", "Electrolytes"), ("vitamin_k2", "Vitamin K2"), ("vitamin_e", "Vitamin E"),
+    ("folic_acid", "Folic acid"), ("biotin", "Biotin"), ("selenium", "Selenium"), ("iodine", "Iodine"),
+    ("ashwagandha", "Ashwagandha"), ("probiotic", "Probiotic"), ("collagen", "Collagen"),
+    ("glucosamine", "Glucosamine"), ("caffeine", "Caffeine"), ("melatonin", "Melatonin"),
+    ("l_carnitine", "L-carnitine"), ("beta_alanine", "Beta-alanine"), ("citrulline", "Citrulline"),
+    ("bcaa", "BCAA"), ("turmeric", "Turmeric (curcumin)"), ("coq10", "Coenzyme Q10"),
+    ("psyllium", "Fibre (psyllium)"), ("spirulina", "Spirulina"), ("green_tea", "Green tea extract"),
+)
+MAX_PILLS = 50
+
+
+class Supplement(db.Model):
+    """The common supplements (client_id None, slug in source_ref) and clients' own."""
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=True, index=True)
+    source_ref = db.Column(db.String(60), nullable=True, unique=True)
+    created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+
+    @property
+    def display_name(self):
+        return t(self.name) if self.client_id is None else self.name
+
+
+class SupplementLog(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
+    supplement_id = db.Column(db.Integer, db.ForeignKey("supplement.id"), nullable=False, index=True)
+    logged_for = db.Column(db.Date, nullable=False, index=True)
+    pills = db.Column(db.Integer, nullable=False, default=1)
+    created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+    supplement = db.relationship("Supplement", lazy="joined")
+
+
+def seed_supplements():
+    have = {ref for (ref,) in db.session.query(Supplement.source_ref).filter(Supplement.source_ref.isnot(None))}
+    missing = [(slug, name) for slug, name in COMMON_SUPPLEMENTS if slug not in have]
+    for slug, name in missing:
+        db.session.add(Supplement(name=name, source_ref=slug))
+    if missing:
+        db.session.commit()
+
+
+def pills_label(n: int) -> str:
+    return t("{n} pill", n=n) if n == 1 else t("{n} pills", n=n)
+
+
+def supplement_day(client_id: int, day):
+    rows = (SupplementLog.query.filter_by(client_id=client_id, logged_for=day)
+            .order_by(SupplementLog.created_at, SupplementLog.id).all())
+    return [{"id": r.id, "supplement_id": r.supplement_id, "name": r.supplement.display_name,
+             "pills": r.pills, "label": pills_label(r.pills)} for r in rows]
+
+
+def last_supplement_day(client_id: int, before):
+    row = (db.session.query(SupplementLog.logged_for)
+           .filter(SupplementLog.client_id == client_id, SupplementLog.logged_for < before)
+           .order_by(SupplementLog.logged_for.desc()).first())
+    return row[0] if row else None
+
+
+def supplement_library(client_id: int):
+    """What the picker lists: this client's recent ones first, then everything A-Z."""
+    items = (Supplement.query.filter(or_(Supplement.client_id.is_(None), Supplement.client_id == client_id)).all())
+    since = local_today() - timedelta(days=30)
+    recent = {sid for (sid,) in db.session.query(SupplementLog.supplement_id)
+              .filter(SupplementLog.client_id == client_id, SupplementLog.logged_for >= since).distinct()}
+    items.sort(key=lambda s: (s.id not in recent, s.display_name.casefold()))
+    return [{"id": s.id, "name": s.display_name, "search": f"{s.display_name} {s.name}".casefold(),
+             "own": s.client_id is not None} for s in items]
+
+
+def supplements_payload(client_id: int, day):
+    return {"items": supplement_day(client_id, day),
+            "can_repeat": last_supplement_day(client_id, day) is not None}
 
 
 class FoodLogEntry(db.Model):
@@ -773,10 +904,13 @@ class FoodLogEntry(db.Model):
         """The unit as the log forms name it: "g", "ml", "serving" (the food's own unit) or "cup"/"tbsp"/"tsp"."""
         if not self.unit:
             return "g"
-        if self.unit == "ml":
-            return "ml"
         food = self.food
-        if food is not None and food.per_ml and self.unit in VOLUME_UNITS_ML and self.unit in food.volume_units():
+        if food is not None:
+            if food.has_serving and self.unit == food.serving_name:
+                return "serving"
+            if self.unit in ("g", "ml") or self.unit in food.volume_units() or self.unit in food.generic_units():
+                return self.unit
+        elif self.unit in ("g", "ml"):
             return self.unit
         return "serving"
 
@@ -790,14 +924,16 @@ class FoodLogEntry(db.Model):
         """'250 g', '200 ml', '2 × sarma', '2 × slice (60 g)' or '1 × cup (240 ml)'."""
         if not self.unit:
             return f"{fmt_amount(self.quantity_grams)} g"
-        if self.unit == "ml":
-            return f"{fmt_amount(self.amount)} ml"
+        food = self.food
+        per_ml = food.per_ml if food is not None else self.unit in (*VOLUME_UNITS_ML, "ml")
+        size_unit = "ml" if per_ml else "g"
+        if self.unit in ("g", "ml"):
+            label = f"{fmt_amount(self.amount)} {self.unit}"
+            # 30 ml of honey (42 g): the food's own measure in brackets when it differs.
+            return f"{label} ({fmt_amount(self.quantity_grams)} {size_unit})" if self.quantity_grams and self.unit != size_unit else label
         label = f"{fmt_amount(self.amount)} × {unit_display(self.unit)}"
         if not self.quantity_grams:
             return label
-        food = self.food
-        per_ml = food.per_ml if food is not None else self.unit in VOLUME_UNITS_ML
-        size_unit = "ml" if per_ml else "g"
         return f"{label} ({fmt_amount(self.quantity_grams)} {size_unit})"
 
     @property
@@ -1791,6 +1927,7 @@ def import_capnutra_foods(food_rows: list[dict] | None = None, prune_missing: bo
         for ref, food in existing.items():
             # Logged foods stay: FoodLogEntry.food_id is a required foreign key.
             if ref not in seen_refs and not food.deleted_at and not food_is_logged(food.id):
+                FoodUnitSize.query.filter_by(food_id=food.id).delete(synchronize_session=False)
                 db.session.delete(food)
                 removed += 1
 
@@ -2041,6 +2178,7 @@ def seed_reference_foods():
     for slug, food in existing.items():
         if slug in desired or food_is_logged(food.id):
             continue
+        FoodUnitSize.query.filter_by(food_id=food.id).delete(synchronize_session=False)
         db.session.delete(food)
         changed += 1
 
@@ -4625,6 +4763,11 @@ def client_profile(client_id):
         .all()
     )
     macro_targets = nutrition_targets(client)
+    unit_sizes = food_unit_sizes(client.id) if tab == "nutrition" else {}
+    if tab == "nutrition":
+        seed_supplements()
+    supplements = supplements_payload(client.id, nutrition_date) if tab == "nutrition" else {}
+    supplement_options = supplement_library(client.id) if tab == "nutrition" else []
     nutrition_summary = build_nutrition_summary(food_logs, macro_targets)
     nutrition_search_results = get_nutrition_search_results(client.id)
     nutrition_label_draft = pop_nutrition_label_draft(client.id) if tab == "nutrition" else {}
@@ -4745,6 +4888,9 @@ def client_profile(client_id):
         nutrition_day_title=nutrition_day_label(nutrition_date),
         nutrition_summary=nutrition_summary,
         macro_targets=macro_targets,
+        unit_sizes=unit_sizes,
+        supplements=supplements,
+        supplement_options=supplement_options,
         nutrition_search_results=nutrition_search_results,
         nutrition_label_draft=nutrition_label_draft,
         open_label_review=open_label_review,
@@ -5119,6 +5265,14 @@ def delete_client_data(client: Client):
     FoodLogEntry.query.filter(
         or_(FoodLogEntry.client_id == cid, FoodLogEntry.food_id.in_(own_food_ids))
     ).delete(synchronize_session=False)
+    FoodUnitSize.query.filter(
+        or_(FoodUnitSize.client_id == cid, FoodUnitSize.food_id.in_(own_food_ids))
+    ).delete(synchronize_session=False)
+    own_supplement_ids = [s.id for s in Supplement.query.filter_by(client_id=cid).all()]
+    SupplementLog.query.filter(
+        or_(SupplementLog.client_id == cid, SupplementLog.supplement_id.in_(own_supplement_ids))
+    ).delete(synchronize_session=False)
+    Supplement.query.filter_by(client_id=cid).delete(synchronize_session=False)
     ChatPhoto.query.filter(
         ChatPhoto.message_id.in_(db.session.query(Message.id).filter(Message.client_id == cid))
     ).delete(synchronize_session=False)
@@ -5464,6 +5618,7 @@ def nutrition_day_summary_ajax(client_id):
         "date_display": nutrition_date.strftime("%d/%m/%Y"),
         "is_today": nutrition_date == local_today(),
         "nutrition_summary": nutrition_summary_payload(nutrition_summary),
+        "supplements": supplements_payload(client.id, nutrition_date),
     })
 
 
@@ -5508,7 +5663,7 @@ def parse_food_form(form):
     return values, None
 
 
-LOG_UNITS = ("g", "ml", "serving", *VOLUME_UNITS_ML)
+LOG_UNITS = ("g", "ml", "serving", *GENERIC_UNITS)
 
 
 def build_food_log_entry(client_id: int, food: FoodItem, logged_for: date, form, prefix: str = ""):
@@ -5524,7 +5679,20 @@ def build_food_log_entry(client_id: int, food: FoodItem, logged_for: date, form,
     amount, err = parse_positive_float(raw, "Quantity in grams" if unit == "g" else "Amount")
     if err:
         return None, err
-    portion = food.portion(amount, unit)
+    size = None
+    if unit in food.generic_units():
+        # "1 tbsp = 21 g": typed now (and remembered), or remembered from last time.
+        raw_size = (form.get(f"{prefix}unit_size") or "").strip()
+        if raw_size:
+            size, err = parse_positive_float(raw_size, "Unit size")
+            if err:
+                return None, err
+            remember_unit_size(client_id, food.id, unit, round(size, 2))
+        else:
+            size = food_unit_sizes(client_id, [food.id]).get(food.id, {}).get(unit)
+        if not size:
+            return None, t("Enter how much one {unit} is.", unit=unit_display(unit) if unit not in ("g", "ml") else unit)
+    portion = food.portion(amount, unit, size)
     if not portion:
         return None, t("This food can't be measured that way. Choose one of its units.")
     factor, grams = portion
@@ -6014,7 +6182,8 @@ def edit_food_log_entry(client_id, log_id):
             log_entry.quantity_grams = round(log_entry.quantity_grams * ratio, 1)
     else:
         food = log_entry.food
-        portion = food.portion(amount, unit) if food else None
+        size = food_unit_sizes(client.id, [food.id]).get(food.id, {}).get(unit) if food else None
+        portion = food.portion(amount, unit, size) if food else None
         if not portion:
             return jsonify({"success": False, "error": t("This food can't be measured that way. Choose one of its units.")}), 400
         factor, grams = portion
@@ -6053,6 +6222,112 @@ def delete_food_log_entry(client_id, log_id):
     db.session.delete(log_entry)
     db.session.commit()
     return nutrition_redirect(client_id, msg="Logged food removed.", logged_for=logged_for)
+
+
+# ----- Supplements -----
+def supplement_client_or_403(client_id):
+    if not is_admin() and current_client_id() != client_id:
+        return None
+    client = get_or_404(Client, client_id)
+    viewer = current_user()
+    if client.owner_user_id is not None and (not viewer or client.owner_user_id != viewer.id):
+        return None
+    return client
+
+
+def supplement_day_arg():
+    day = parse_iso_date(request.form.get("logged_for")) or local_today()
+    return min(day, nutrition_max_date())
+
+
+def supplements_response(client_id, day, status=200, error=None):
+    body = {"success": error is None, "supplements": supplements_payload(client_id, day)}
+    if error:
+        body["error"] = error
+    return jsonify(body), status
+
+
+def parse_pills(value, default=1):
+    try:
+        n = int(float(str(value).replace(",", ".")))
+    except (TypeError, ValueError):
+        return default
+    return max(0, min(n, MAX_PILLS))
+
+
+@app.route("/client/<int:client_id>/nutrition/supplements/add", methods=["POST"])
+@login_required
+def add_supplement_log(client_id):
+    client = supplement_client_or_403(client_id)
+    if not client:
+        return jsonify({"success": False, "error": t("Forbidden")}), 403
+    day = supplement_day_arg()
+    pills = parse_pills(request.form.get("pills"), 1) or 1
+    supplement = None
+    sid = request.form.get("supplement_id", type=int)
+    if sid:
+        supplement = Supplement.query.filter(
+            Supplement.id == sid, or_(Supplement.client_id.is_(None), Supplement.client_id == client.id)).first()
+        if not supplement:
+            return supplements_response(client.id, day, 404, t("Supplement not found."))
+    else:
+        name = " ".join((request.form.get("name") or "").split())[:120]
+        if not name:
+            return supplements_response(client.id, day, 400, t("Enter a supplement name."))
+        seed_supplements()  # so a typed "creatine" finds the common one
+        key = name.casefold()
+        for s in Supplement.query.filter(or_(Supplement.client_id.is_(None), Supplement.client_id == client.id)):
+            if key in (s.name.casefold(), s.display_name.casefold()):
+                supplement = s
+                break
+        if not supplement:
+            supplement = Supplement(name=name, client_id=client.id)
+            db.session.add(supplement)
+            db.session.flush()
+    log = SupplementLog.query.filter_by(client_id=client.id, supplement_id=supplement.id, logged_for=day).first()
+    if log:
+        log.pills = min(log.pills + pills, MAX_PILLS)
+    else:
+        db.session.add(SupplementLog(client_id=client.id, supplement_id=supplement.id, logged_for=day, pills=pills))
+    db.session.commit()
+    return supplements_response(client.id, day)
+
+
+@app.route("/client/<int:client_id>/nutrition/supplements/<int:log_id>/pills", methods=["POST"])
+@login_required
+def set_supplement_pills(client_id, log_id):
+    client = supplement_client_or_403(client_id)
+    if not client:
+        return jsonify({"success": False, "error": t("Forbidden")}), 403
+    log = SupplementLog.query.filter_by(id=log_id, client_id=client.id).first()
+    if not log:
+        return supplements_response(client.id, supplement_day_arg(), 404, t("Supplement not found."))
+    day = log.logged_for
+    pills = parse_pills(request.form.get("pills"), log.pills)
+    if pills <= 0:
+        db.session.delete(log)
+    else:
+        log.pills = pills
+    db.session.commit()
+    return supplements_response(client.id, day)
+
+
+@app.route("/client/<int:client_id>/nutrition/supplements/repeat", methods=["POST"])
+@login_required
+def repeat_supplements(client_id):
+    """Copy the most recent earlier day's supplements onto this day."""
+    client = supplement_client_or_403(client_id)
+    if not client:
+        return jsonify({"success": False, "error": t("Forbidden")}), 403
+    day = supplement_day_arg()
+    source = last_supplement_day(client.id, day)
+    if source:
+        have = {sid for (sid,) in db.session.query(SupplementLog.supplement_id).filter_by(client_id=client.id, logged_for=day)}
+        for row in SupplementLog.query.filter_by(client_id=client.id, logged_for=source).order_by(SupplementLog.created_at, SupplementLog.id):
+            if row.supplement_id not in have:
+                db.session.add(SupplementLog(client_id=client.id, supplement_id=row.supplement_id, logged_for=day, pills=row.pills))
+        db.session.commit()
+    return supplements_response(client.id, day)
 
 
 @app.route("/client/<int:client_id>/strength/import", methods=["POST"])

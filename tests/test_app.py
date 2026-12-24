@@ -2064,5 +2064,166 @@ class TrainerAppTests(unittest.TestCase):
             log = db.session.get(FoodLogEntry, log_id)
             self.assertEqual((log.quantity_label, log.calories, log.unit_kind), ("2 × cup (480 ml)", 192, "cup"))
 
+    # ----- Any food in any unit: "1 tbsp = 21 g", remembered per client -----
+    def test_library_food_can_be_logged_in_spoons_and_the_size_is_remembered(self):
+        client_id = self._serving_client()
+        with app.app_context():
+            agave = FoodItem(name="Agave syrup", source="capnutra", calories_per_100g=310, protein_per_100g=0, carbs_per_100g=76, fat_per_100g=0.5)
+            db.session.add(agave); db.session.commit(); agave_id = agave.id
+        log = lambda **d: self.client.post(f"/client/{client_id}/nutrition/log-food-ajax", data={
+            "food_id": str(agave_id), "meal_type": "breakfast", "logged_for": "2026-03-21", **d}).get_json()
+        self.assertFalse(log(amount="1", unit="tbsp")["success"])  # size not known yet
+        self.assertTrue(log(amount="1", unit="tbsp", unit_size="21")["success"])
+        self.assertTrue(log(amount="2", unit="tbsp")["success"])  # remembered
+        self.assertTrue(log(amount="30", unit="ml", unit_size="1.4")["success"])
+        with app.app_context():
+            logs = FoodLogEntry.query.filter_by(client_id=client_id).order_by(FoodLogEntry.id).all()
+            self.assertEqual([(l.quantity_label, l.calories, l.unit_kind) for l in logs],
+                             [("1 × tbsp (21 g)", 65.1, "tbsp"), ("2 × tbsp (42 g)", 130.2, "tbsp"), ("30 ml (42 g)", 130.2, "ml")])
+        page = self.client.get(f"/client/{client_id}?tab=nutrition").data.decode()
+        self.assertIn(f'const unitSizes = {{"{agave_id}": {{', page)
+        # Another client hasn't said how big their tablespoon is.
+        other_id = self._create_client(name="Other")
+        self.client.get("/logout")
+        self._create_user("other_user", "pass123", client_id=other_id)
+        self._login("other_user", "pass123")
+        resp = self.client.post(f"/client/{other_id}/nutrition/log-food-ajax", data={
+            "food_id": str(agave_id), "amount": "1", "unit": "tbsp", "meal_type": "breakfast", "logged_for": "2026-03-21"})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_per_unit_food_without_weight_can_be_logged_in_grams_once_the_weight_is_given(self):
+        client_id = self._serving_client()
+        self._add_food(client_id, name="Cake", nutrition_basis="serving", serving_unit="slice", calories_per_100g="320",
+                       protein_per_100g="5", carbs_per_100g="40", fat_per_100g="15")
+        cake = self._food(client_id, "Cake")
+        self.assertTrue(self._log_unit(client_id, cake.id, "1", "serving")["success"])
+        with app.app_context():
+            log_id = FoodLogEntry.query.filter_by(client_id=client_id).one().id
+        resp = self.client.post(f"/client/{client_id}/nutrition/log-food-ajax", data={
+            "food_id": str(cake.id), "amount": "160", "unit": "g", "unit_size": "80", "meal_type": "lunch", "logged_for": "2026-03-21"})
+        self.assertTrue(resp.get_json()["success"], resp.data)
+        with app.app_context():
+            log = FoodLogEntry.query.filter_by(client_id=client_id).order_by(FoodLogEntry.id.desc()).first()
+            self.assertEqual((log.quantity_label, log.calories), ("160 g", 640))
+        # The first entry can now be switched to grams too (the weight is remembered).
+        self.assertTrue(self._edit_log(client_id, log_id, amount="40", unit="g").get_json()["success"])
+        with app.app_context():
+            self.assertEqual(db.session.get(FoodLogEntry, log_id).calories, 160)
+
+    def test_drink_can_be_logged_in_grams_and_pieces(self):
+        client_id = self._serving_client()
+        self._add_food(client_id, name="Yogurt drink", nutrition_basis="100ml", calories_per_100g="60", protein_per_100g="3",
+                       carbs_per_100g="5", fat_per_100g="3")
+        drink = self._food(client_id, "Yogurt drink")
+        resp = self.client.post(f"/client/{client_id}/nutrition/log-food-ajax", data={
+            "food_id": str(drink.id), "amount": "1", "unit": "piece", "unit_size": "330", "meal_type": "lunch", "logged_for": "2026-03-21"})
+        self.assertTrue(resp.get_json()["success"], resp.data)
+        resp = self.client.post(f"/client/{client_id}/nutrition/log-food-ajax", data={
+            "food_id": str(drink.id), "amount": "100", "unit": "g", "unit_size": "0.97", "meal_type": "lunch", "logged_for": "2026-03-21"})
+        self.assertTrue(resp.get_json()["success"], resp.data)
+        with app.app_context():
+            labels = [l.quantity_label for l in FoodLogEntry.query.filter_by(client_id=client_id).order_by(FoodLogEntry.id)]
+            self.assertEqual(labels, ["1 × piece (330 ml)", "100 g (97 ml)"])
+
+    def test_deleting_a_client_removes_their_remembered_unit_sizes(self):
+        client_id = self._serving_client()
+        with app.app_context():
+            food = FoodItem(name="Honey", source="capnutra", calories_per_100g=304)
+            db.session.add(food); db.session.commit(); food_id = food.id
+        self._log_unit(client_id, food_id, "1", "tsp")  # no size: refused
+        self.client.post(f"/client/{client_id}/nutrition/log-food-ajax", data={
+            "food_id": str(food_id), "amount": "1", "unit": "tsp", "unit_size": "7", "meal_type": "lunch", "logged_for": "2026-03-21"})
+        self.client.get("/logout")
+        self._create_user("coach2", "pass123", role="admin")
+        self._login("coach2", "pass123")
+        self.client.post(f"/delete/{client_id}")
+        with app.app_context():
+            self.assertEqual(app_module.FoodUnitSize.query.count(), 0)
+
+    # ----- Supplements: logged in pills, under the meals -----
+    def _supp(self, client_id, path, **data):
+        return self.client.post(f"/client/{client_id}/nutrition/supplements/{path}",
+                                data={"logged_for": "2026-03-21", **data}).get_json()
+
+    def test_supplements_are_seeded_and_logged_in_pills(self):
+        client_id = self._serving_client()
+        page = self.client.get(f"/client/{client_id}?tab=nutrition&nutrition_date=2026-03-21").data.decode()
+        self.assertIn('id="nutriSupps"', page)
+        with app.app_context():
+            names = {s.name: s.id for s in app_module.Supplement.query.all()}
+        for name in ("Creatine", "Vitamin D3", "Fish oil (Omega-3)", "Vitamin C", "Magnesium"):
+            self.assertIn(name, names)
+            self.assertIn(f'data-supp-pick="{names[name]}"', page)
+        # Tapping twice tops up the same row: 2 pills.
+        self._supp(client_id, "add", supplement_id=names["Creatine"])
+        data = self._supp(client_id, "add", supplement_id=names["Creatine"])
+        self.assertTrue(data["success"])
+        self.assertEqual([(i["name"], i["pills"], i["label"]) for i in data["supplements"]["items"]], [("Creatine", 2, "2 pills")])
+        log_id = data["supplements"]["items"][0]["id"]
+        self.assertEqual(self._supp(client_id, f"{log_id}/pills", pills="1")["supplements"]["items"][0]["label"], "1 pill")
+        self.assertEqual(self._supp(client_id, f"{log_id}/pills", pills="0")["supplements"]["items"], [])
+        # No calories: the day's food totals are untouched.
+        self._supp(client_id, "add", supplement_id=names["Fish oil (Omega-3)"], pills="3")
+        summary = self.client.get(f"/client/{client_id}/nutrition/day-summary-ajax?nutrition_date=2026-03-21").get_json()
+        self.assertEqual(summary["nutrition_summary"]["totals"]["calories"], 0)
+        self.assertEqual(summary["supplements"]["items"][0]["pills"], 3)
+        # Seeding again doesn't duplicate.
+        self.client.get(f"/client/{client_id}?tab=nutrition")
+        with app.app_context():
+            self.assertEqual(app_module.Supplement.query.count(), len(app_module.COMMON_SUPPLEMENTS))
+
+    def test_own_supplement_is_private_and_reused(self):
+        client_id = self._serving_client()
+        data = self._supp(client_id, "add", name="  Beet   root caps ")
+        self.assertEqual(data["supplements"]["items"][0]["name"], "Beet root caps")
+        self._supp(client_id, "add", name="beet root caps")  # same one, topped up
+        self._supp(client_id, "add", name="creatine")  # matches the common one
+        with app.app_context():
+            own = app_module.Supplement.query.filter_by(client_id=client_id).all()
+            self.assertEqual([s.name for s in own], ["Beet root caps"])
+            own_id = own[0].id
+        self.assertEqual([i["pills"] for i in self._supp(client_id, "add", name="")["supplements"]["items"]], [2, 1])
+        other_id = self._create_client(name="Other")
+        self.client.get("/logout")
+        self._create_user("other_user", "pass123", client_id=other_id)
+        self._login("other_user", "pass123")
+        resp = self.client.post(f"/client/{other_id}/nutrition/supplements/add", data={"supplement_id": own_id})
+        self.assertEqual(resp.status_code, 404)
+        resp = self.client.post(f"/client/{client_id}/nutrition/supplements/add", data={"name": "Zinc"})
+        self.assertEqual(resp.status_code, 403)
+        page = self.client.get(f"/client/{other_id}?tab=nutrition").data.decode()
+        self.assertNotIn("Beet root caps", page)
+
+    def test_same_supplements_as_last_time(self):
+        client_id = self._serving_client()
+        self.client.get(f"/client/{client_id}?tab=nutrition")
+        with app.app_context():
+            ids = {s.name: s.id for s in app_module.Supplement.query.all()}
+        self._supp(client_id, "add", supplement_id=ids["Vitamin D3"], logged_for="2026-03-18")
+        self._supp(client_id, "add", supplement_id=ids["Magnesium"], pills="2", logged_for="2026-03-18")
+        self.assertTrue(self._supp(client_id, "add", supplement_id=ids["Zinc"], logged_for="2026-03-17")["supplements"]["can_repeat"] is False)
+        day = self.client.get(f"/client/{client_id}/nutrition/day-summary-ajax?nutrition_date=2026-03-21").get_json()["supplements"]
+        self.assertEqual((day["items"], day["can_repeat"]), ([], True))
+        data = self._supp(client_id, "repeat")
+        self.assertEqual([(i["name"], i["pills"]) for i in data["supplements"]["items"]], [("Vitamin D3", 1), ("Magnesium", 2)])
+        # Repeating again adds nothing twice.
+        self.assertEqual(len(self._supp(client_id, "repeat")["supplements"]["items"]), 2)
+
+    def test_deleting_a_client_removes_their_supplements(self):
+        client_id = self._serving_client()
+        self._supp(client_id, "add", name="My mix")
+        self.client.get(f"/client/{client_id}?tab=nutrition")
+        with app.app_context():
+            zinc = app_module.Supplement.query.filter_by(source_ref="zinc").one().id
+        self._supp(client_id, "add", supplement_id=zinc)
+        self.client.get("/logout")
+        self._create_user("coach3", "pass123", role="admin")
+        self._login("coach3", "pass123")
+        self.client.post(f"/delete/{client_id}")
+        with app.app_context():
+            self.assertEqual(app_module.SupplementLog.query.count(), 0)
+            self.assertEqual(app_module.Supplement.query.filter(app_module.Supplement.client_id.isnot(None)).count(), 0)
+            self.assertEqual(app_module.Supplement.query.count(), len(app_module.COMMON_SUPPLEMENTS))
+
 if __name__ == "__main__":
     unittest.main()

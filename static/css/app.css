@@ -548,6 +548,9 @@ body.ui .ui-table tr:last-child td { border-bottom: 0; }
 .ui-macro-slider__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 body.ui .ui-macro-slider__val .ui-input { width: 84px; min-height: 38px; padding: 6px 10px; text-align: right; font-variant-numeric: tabular-nums; }
 .ui-range--protein { accent-color: var(--c-protein); }
+.ui-unitsize__row { display: flex; align-items: center; gap: 10px; }
+.ui-unitsize__row .ui-input { flex: 1; }
+.ui-unitsize__row span { font-weight: 700; color: var(--muted); }
 .ui-range--carbs { accent-color: var(--c-carbs); }
 .ui-range--fat { accent-color: var(--c-fat); }
 #macroSplitBar { margin-top: 8px; }
@@ -805,3 +808,16 @@ body.ui .ui-login__headline { color: #FFFDF7; font-size: 38px; text-transform: u
 @keyframes ui-scanline { from { transform: translateY(-34px); } to { transform: translateY(34px); } }
 @media (prefers-reduced-motion: reduce) { .ui-scanner__frame::after { animation: none; } }
 .ui-scanner__torch { position: absolute; right: 10px; bottom: 10px; }
+
+/* Supplements: pills with a - / + stepper */
+.ui-stepper { display: inline-flex; align-items: center; gap: 2px; background: var(--sand); border-radius: 99px; padding: 3px; }
+.ui-stepper__btn { width: 34px; height: 34px; border: 0; border-radius: 99px; background: transparent; color: var(--ink); display: grid; place-items: center; cursor: pointer; }
+.ui-stepper__btn:hover:not(:disabled) { background: var(--paper); }
+.ui-stepper__btn:disabled { opacity: .35; cursor: default; }
+.ui-stepper__val { min-width: 22px; text-align: center; font-size: 16px; }
+.ui-supp { padding-block: 8px; }
+.ui-supp__repeat { padding: 0 14px 12px; }
+.ui-supp__plus { color: var(--muted); display: grid; place-items: center; }
+.ui-supp__own { display: flex; gap: 8px; align-items: center; padding-top: 10px; border-top: 1px solid var(--line); }
+.ui-supp__own .ui-input { flex: 1; min-width: 0; }
+#suppList .ui-row[hidden] { display: none; }

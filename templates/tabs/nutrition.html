@@ -110,7 +110,7 @@
                   data-kcal="{{ item.calories }}" data-protein="{{ item.protein }}" data-carbs="{{ item.carbs }}" data-fat="{{ item.fat }}"
                   data-note="{{ item.note or '' }}" data-log-id="{{ item.id }}" data-amount="{{ item.entered_amount }}" data-unit-kind="{{ item.unit_kind }}"
                   {%- set f = item.food %}
-                  data-f-kcal="{{ f.calories_per_100g if f else 0 }}" data-f-protein="{{ f.protein_per_100g if f else 0 }}" data-f-carbs="{{ f.carbs_per_100g if f else 0 }}" data-f-fat="{{ f.fat_per_100g if f else 0 }}"
+                  data-f-id="{{ f.id if f else '' }}" data-f-kcal="{{ f.calories_per_100g if f else 0 }}" data-f-protein="{{ f.protein_per_100g if f else 0 }}" data-f-carbs="{{ f.carbs_per_100g if f else 0 }}" data-f-fat="{{ f.fat_per_100g if f else 0 }}"
                   data-f-basis="{{ f.nutrition_basis if f else '100g' }}" data-f-has-serving="{{ 1 if f and f.has_serving else 0 }}"
                   data-f-serving-label="{{ f.serving_display if f and f.has_serving else '' }}" data-f-serving-key="{{ (f.serving_label or '') if f and f.has_serving else '' }}" data-f-serving-grams="{{ (f.serving_grams or '') if f else '' }}"
                   aria-label="{{ t('Details') }}: {{ item.display_name }}">
@@ -127,6 +127,50 @@
         </div>
       </section>
     {% endfor %}
+    <section class="ui-section ui-meal" id="nutriSupps" aria-labelledby="suppTitle">
+      <div class="ui-meal__head">
+        <div class="ui-row__main">
+          <span class="ui-row__title" id="suppTitle">{{ t("Supplements") }}</span>
+          <span class="ui-row__sub" data-supp-sub></span>
+        </div>
+        <button type="button" class="ui-btn ui-btn--secondary ui-btn--sm" data-supp-add aria-label="{{ t('Add supplements') }}">{{ icon("plus") }}{{ t("Add") }}</button>
+      </div>
+      <div class="ui-meal__items" data-supp-items></div>
+      <div class="ui-supp__repeat" data-supp-repeat hidden>
+        <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm">{{ icon("transfer") }}{{ t("Same as last time") }}</button>
+      </div>
+    </section>
+  </div>
+</div>
+
+{# ---------- Supplements: pick ---------- #}
+<div id="suppSheet" class="ui-sheet-backdrop" data-ds-modal>
+  <div class="ui-sheet ui-sheet--tall" role="dialog" aria-modal="true" aria-labelledby="suppSheetTitle">
+    <div class="ui-sheet__grabber"></div>
+    <div class="ui-sheet__head">
+      <h2 class="ui-sheet__title" id="suppSheetTitle">{{ t("Add supplements") }}</h2>
+      <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-close>{{ t("Done") }}</button>
+    </div>
+    <p class="ui-sheet__text">{{ t("Tap a supplement to add 1 pill. Tap again for more.") }}</p>
+    <div class="ui-search">
+      {{ icon("search") }}
+      <input id="suppSearch" class="ui-input" type="search" placeholder="{{ t('Search supplements') }}" autocomplete="off" aria-label="{{ t('Search supplements') }}">
+    </div>
+    <div class="ui-rows ui-foodlist" id="suppList">
+      {% for s in supplement_options %}
+        <div class="ui-row" data-supp-option="{{ s.id }}" data-search="{{ s.search }}">
+          <button type="button" class="ui-foodpick" data-supp-pick="{{ s.id }}">
+            <span class="ui-row__main"><span class="ui-row__title">{{ s.name }}</span></span>
+            <span class="ui-pill" data-supp-badge hidden></span>
+            <span class="ui-supp__plus" aria-hidden="true">{{ icon("plus", 18) }}</span>
+          </button>
+        </div>
+      {% endfor %}
+    </div>
+    <form class="ui-supp__own" id="suppOwnForm" data-no-ajax autocomplete="off">
+      <input class="ui-input" id="suppOwnName" name="name" maxlength="120" placeholder="{{ t('Not listed? Type its name') }}" aria-label="{{ t('Supplement name') }}">
+      <button type="submit" class="ui-btn ui-btn--secondary ui-btn--sm">{{ icon("plus") }}{{ t("Add") }}</button>
+    </form>
   </div>
 </div>
 
@@ -206,6 +250,15 @@
         <label class="ui-field__label" for="logUnit">{{ t("Unit") }}</label>
         <select id="logUnit" class="ui-select" name="unit"></select>
       </div>
+    </div>
+    {# "1 tbsp = 21 g": asked the first time a food is logged in a unit, then remembered. #}
+    <div class="ui-field ui-unitsize" id="logSizeField" hidden>
+      <label class="ui-field__label" for="logUnitSize" id="logSizeLabel"></label>
+      <div class="ui-unitsize__row">
+        <input id="logUnitSize" class="ui-input" type="number" name="unit_size" min="0" step="any" inputmode="decimal" disabled>
+        <span id="logSizeUnit">g</span>
+      </div>
+      <p class="ui-field__hint" id="logSizeHint"></p>
     </div>
     <div class="ui-field">
       <label class="ui-field__label" for="logMeal">{{ t("Meal") }}</label>
@@ -436,7 +489,13 @@
       "grams_unit": t("grams (g)"),
       "ml_unit": t("milliliters (ml)"),
       "optional": t("Optional"),
-      "units": {"cup": t("cup"), "tbsp": t("tbsp"), "tsp": t("tsp")},
+      "pill": t("{n} pill"), "pills": t("{n} pills"),
+      "supp_none": t("No supplements logged."), "supp_more": t("One more"), "supp_less": t("One less"), "supp_remove": t("Remove"),
+      "supp_added": t("Added {name}."),
+      "units": {"cup": t("cup"), "tbsp": t("tbsp"), "tsp": t("tsp"), "piece": t("piece"), "slice": t("slice"), "scoop": t("scoop")},
+      "size_of": t("1 {unit} of this food ="),
+      "size_known": t("Saved from last time. Change it if it's off."),
+      "size_new": t("How much is one? It's saved for next time."),
       "hint_100ml": t("Values for 100 ml. Log it in ml, cups, tablespoons or teaspoons."),
       "weight_of_one": t("Weight of one (g)"),
       "size_of_one": t("Size of one (ml)"),
@@ -547,7 +606,7 @@
           });
           const fd = item.food || {};
           Object.assign(detail.dataset, {
-            fKcal: fd.kcal || 0, fProtein: fd.protein || 0, fCarbs: fd.carbs || 0, fFat: fd.fat || 0, fBasis: fd.basis || "100g",
+            fId: fd.id || "", fKcal: fd.kcal || 0, fProtein: fd.protein || 0, fCarbs: fd.carbs || 0, fFat: fd.fat || 0, fBasis: fd.basis || "100g",
             fHasServing: fd.has_serving ? "1" : "0", fServingLabel: fd.has_serving ? (fd.serving_label || "") : "", fServingKey: fd.serving_key || "", fServingGrams: fd.serving_grams || "",
           });
           const main = document.createElement("span");
@@ -593,10 +652,178 @@
             setDate(data.nutrition_date || iso, data.date_label);
             setRing(data.nutrition_summary);
             renderMeals(data.nutrition_summary.meal_sections);
+            if (data.supplements && !suppPending) { supp = data.supplements; renderSupps(); }
           })
           .catch(function (e) { toast(e.message, "bad"); });
       });
     });
+
+    // ----- Supplements (pills; no calories) -----
+    const suppUrls = {
+      add: {{ url_for('add_supplement_log', client_id=client.id)|tojson }},
+      pills: {{ url_for('set_supplement_pills', client_id=client.id, log_id=999999999)|tojson }},
+      repeat: {{ url_for('repeat_supplements', client_id=client.id)|tojson }},
+    };
+    const suppBox = document.getElementById("nutriSupps");
+    let supp = {{ (supplements or {"items": [], "can_repeat": False})|tojson }};
+    let suppQueue = Promise.resolve(), suppPending = 0;
+
+    function pillsText(n) { return (n === 1 ? T.pill : T.pills).replace("{n}", n); }
+
+    function suppIcon(path) {
+      return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + path + '"/></svg>';
+    }
+
+    function renderSupps() {
+      if (!suppBox) return;
+      const list = suppBox.querySelector("[data-supp-items]");
+      list.textContent = "";
+      supp.items.forEach(function (item) {
+        const row = document.createElement("div");
+        row.className = "ui-row ui-supp";
+        const main = document.createElement("span"); main.className = "ui-row__main";
+        const name = document.createElement("span"); name.className = "ui-row__title"; name.textContent = item.name;
+        const sub = document.createElement("span"); sub.className = "ui-row__sub"; sub.textContent = pillsText(item.pills);
+        main.append(name, sub);
+        const step = document.createElement("div"); step.className = "ui-stepper";
+        const less = document.createElement("button");
+        less.type = "button"; less.className = "ui-stepper__btn"; less.dataset.suppStep = "-1"; less.dataset.logId = item.id;
+        less.setAttribute("aria-label", (item.pills > 1 ? T.supp_less : T.supp_remove) + ": " + item.name);
+        less.innerHTML = item.pills > 1 ? suppIcon("M5 12h14") : suppIcon("M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3");
+        const count = document.createElement("b"); count.className = "num ui-stepper__val"; count.textContent = item.pills;
+        const more = document.createElement("button");
+        more.type = "button"; more.className = "ui-stepper__btn"; more.dataset.suppStep = "1"; more.dataset.logId = item.id;
+        more.setAttribute("aria-label", T.supp_more + ": " + item.name);
+        more.innerHTML = suppIcon("M12 5v14M5 12h14");
+        more.disabled = item.pills >= 50;
+        if (!item.id) less.disabled = more.disabled = true; // still saving
+        step.append(less, count, more);
+        row.append(main, step);
+        list.appendChild(row);
+      });
+      const total = supp.items.length;
+      suppBox.querySelector("[data-supp-sub]").textContent = total ? "" : T.supp_none;
+      suppBox.querySelector("[data-supp-repeat]").hidden = Boolean(total) || !supp.can_repeat;
+      // Picker badges: how many of each are logged on this day.
+      const byId = {};
+      supp.items.forEach(function (i) { byId[i.supplement_id] = i.pills; });
+      document.querySelectorAll("#suppList [data-supp-option]").forEach(function (row) {
+        const badge = row.querySelector("[data-supp-badge]");
+        const n = byId[row.dataset.suppOption];
+        badge.hidden = !n;
+        badge.textContent = n ? pillsText(n) : "";
+      });
+    }
+
+    // Requests go one at a time so quick taps land in order; the screen updates at once.
+    function suppSend(url, fields) {
+      suppPending += 1;
+      const day = activeDate;
+      suppQueue = suppQueue.then(function () {
+        const body = new FormData();
+        body.append("csrf_token", csrfToken);
+        body.append("logged_for", day);
+        Object.keys(fields).forEach(function (k) { body.append(k, fields[k]); });
+        return fetch(url, { method: "POST", body: body, headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" })
+          .then(json)
+          .then(function (data) {
+            suppPending -= 1;
+            if (!suppPending && day === activeDate) { supp = data.supplements; renderSupps(); }
+            return data;
+          })
+          .catch(function (e) { suppPending -= 1; toast(e.message, "bad"); if (!suppPending) reloadSupps(); return null; });
+      });
+      return suppQueue;
+    }
+
+    function reloadSupps() {
+      const url = new URL(summaryUrl, window.location.origin);
+      url.searchParams.set("nutrition_date", activeDate);
+      fetch(url.toString(), { headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" })
+        .then(json).then(function (data) { supp = data.supplements; renderSupps(); }).catch(function () {});
+    }
+
+    if (suppBox) {
+      renderSupps();
+      suppBox.addEventListener("click", function (e) {
+        const stepBtn = e.target.closest("[data-supp-step]");
+        if (stepBtn) {
+          const item = supp.items.find(function (i) { return String(i.id) === stepBtn.dataset.logId; });
+          if (!item) return;
+          const pills = Math.max(0, Math.min(50, item.pills + Number(stepBtn.dataset.suppStep)));
+          if (pills === 0) supp.items = supp.items.filter(function (i) { return i !== item; });
+          else item.pills = pills;
+          renderSupps();
+          suppSend(suppUrls.pills.replace("999999999", item.id), { pills: pills });
+          return;
+        }
+        if (e.target.closest("[data-supp-repeat] button")) {
+          suppBox.querySelector("[data-supp-repeat]").hidden = true;
+          suppSend(suppUrls.repeat, {});
+          return;
+        }
+        if (e.target.closest("[data-supp-add]")) {
+          const search = document.getElementById("suppSearch");
+          search.value = "";
+          search.dispatchEvent(new Event("input"));
+          open("suppSheet");
+        }
+      });
+
+      document.getElementById("suppSearch").addEventListener("input", function () {
+        const q = this.value.trim().toLowerCase();
+        let shown = 0;
+        document.querySelectorAll("#suppList [data-supp-option]").forEach(function (row) {
+          const hit = !q || row.dataset.search.includes(q);
+          row.hidden = !hit;
+          if (hit) shown += 1;
+        });
+        const own = document.getElementById("suppOwnName");
+        if (!shown) own.value = this.value.trim();
+        else if (own.value && !q) own.value = "";
+      });
+
+      document.getElementById("suppList").addEventListener("click", function (e) {
+        const btn = e.target.closest("[data-supp-pick]");
+        if (!btn) return;
+        const sid = Number(btn.dataset.suppPick);
+        const item = supp.items.find(function (i) { return i.supplement_id === sid; });
+        if (item) item.pills = Math.min(50, item.pills + 1);
+        else supp.items.push({ id: 0, supplement_id: sid, name: btn.querySelector(".ui-row__title").textContent, pills: 1 });
+        renderSupps();
+        suppSend(suppUrls.add, { supplement_id: sid });
+      });
+
+      document.getElementById("suppOwnForm").addEventListener("submit", function (e) {
+        e.preventDefault();
+        const input = document.getElementById("suppOwnName");
+        const name = input.value.trim();
+        if (!name) { input.focus(); return; }
+        input.value = "";
+        suppSend(suppUrls.add, { name: name }).then(function (data) {
+          if (!data) return;
+          toast(T.supp_added.replace("{name}", name));
+          // A new one of their own goes to the top of the list, for next time.
+          const list = document.getElementById("suppList");
+          data.supplements.items.forEach(function (item) {
+            if (list.querySelector('[data-supp-option="' + item.supplement_id + '"]')) return;
+            const row = document.createElement("div");
+            row.className = "ui-row"; row.dataset.suppOption = item.supplement_id; row.dataset.search = item.name.toLowerCase();
+            const btn = document.createElement("button");
+            btn.type = "button"; btn.className = "ui-foodpick"; btn.dataset.suppPick = item.supplement_id;
+            const main = document.createElement("span"); main.className = "ui-row__main";
+            const title = document.createElement("span"); title.className = "ui-row__title"; title.textContent = item.name;
+            main.appendChild(title);
+            const badge = document.createElement("span"); badge.className = "ui-pill"; badge.dataset.suppBadge = ""; badge.hidden = true;
+            const plus = document.createElement("span"); plus.className = "ui-supp__plus"; plus.setAttribute("aria-hidden", "true"); plus.innerHTML = suppIcon("M12 5v14M5 12h14");
+            btn.append(main, badge, plus);
+            row.appendChild(btn);
+            list.prepend(row);
+          });
+          renderSupps();
+        });
+      });
+    }
 
     // ----- Logged food details -----
     root.addEventListener("click", function (e) {
@@ -642,7 +869,7 @@
     }
     function startLogEdit(d) {
       const food = foodFromData({
-        kcal: d.fKcal, protein: d.fProtein, carbs: d.fCarbs, fat: d.fFat, basis: d.fBasis,
+        id: d.fId, kcal: d.fKcal, protein: d.fProtein, carbs: d.fCarbs, fat: d.fFat, basis: d.fBasis,
         hasServing: d.fHasServing, servingLabel: d.fServingLabel, servingKey: d.fServingKey, servingGrams: d.fServingGrams,
       });
       editing = {
@@ -757,6 +984,26 @@
     // ----- Amount + log -----
     // ----- Units: same rules as FoodItem.portion() on the server -----
     const VOLUME_ML = { cup: 240, tbsp: 15, tsp: 5 };
+    const GENERIC_UNITS = ["piece", "slice", "cup", "tbsp", "tsp", "scoop"];
+    // Remembered sizes for this client: {food id: {unit: grams or ml}} (FoodUnitSize).
+    const unitSizes = {{ unit_sizes|tojson }};
+    // A starting guess for a size nobody has entered yet (as if it weighed like water).
+    function sizeGuess(food, unit) {
+      if (food.basis === "100g") return unit === "ml" ? 1 : (VOLUME_ML[unit] || "");
+      if (food.basis === "100ml") return unit === "g" ? 1 : "";
+      return "";
+    }
+    // Mirrors FoodItem.generic_units(): units that need "1 x = ? g/ml".
+    function genericUnits(food) {
+      if (food.basis === "serving") return food.servingGrams ? [] : ["g"];
+      const units = [food.basis === "100ml" ? "g" : "ml"].concat(GENERIC_UNITS.filter(function (u) { return !(food.basis === "100ml" && VOLUME_ML[u]); }));
+      return units.filter(function (u) { return !(food.hasServing && food.servingKey === u); });
+    }
+    function knownSize(food, unit) {
+      const sizes = food.id && unitSizes[food.id];
+      return sizes && sizes[unit] ? Number(sizes[unit]) : 0;
+    }
+    function sizeUnit(food) { return food.basis === "100ml" ? "ml" : "g"; }
     function canUseGrams(food) { return food.basis === "100g" || (food.basis === "serving" && Boolean(food.servingGrams)); }
     function volumeUnits(food) {
       if (food.basis !== "100ml") return [];
@@ -769,32 +1016,51 @@
       return food.servingGrams ? name + " (" + r1(food.servingGrams) + (food.basis === "100ml" ? " ml)" : " g)") : name;
     }
     function unitText(food, unit) {
-      if (unit === "g") return T.grams_unit;
-      if (unit === "ml") return T.ml_unit;
-      if (VOLUME_ML[unit]) return T.units[unit] + " (" + VOLUME_ML[unit] + " ml)";
-      return servingText(food);
+      const generic = genericUnits(food).indexOf(unit) !== -1;
+      const size = generic ? knownSize(food, unit) : 0;
+      let name;
+      if (unit === "g") name = T.grams_unit;
+      else if (unit === "ml") name = T.ml_unit;
+      else if (unit === "serving") return servingText(food);
+      else name = T.units[unit] || unit;
+      if (VOLUME_ML[unit] && food.basis === "100ml") return name + " (" + VOLUME_ML[unit] + " ml)";
+      if (size && unit !== "g" && unit !== "ml") return name + " (" + r1(size) + " " + sizeUnit(food) + ")";
+      return name;
     }
-    function foodUnits(food) {
+    // withUnknown: also units whose size isn't known yet (the log sheet asks for it).
+    function foodUnits(food, withUnknown) {
       const units = [];
       if (food.basis === "serving") units.push("serving");
       if (canUseGrams(food)) units.push("g");
       if (food.basis === "100ml") units.push("ml");
       if (food.basis !== "serving" && food.hasServing) units.push("serving");
-      return units.concat(volumeUnits(food));
+      volumeUnits(food).forEach(function (u) { units.push(u); });
+      genericUnits(food).forEach(function (u) { if (withUnknown || knownSize(food, u)) units.push(u); });
+      return units;
     }
-    function fillUnits(select, food) {
+    function fillUnits(select, food, withUnknown) {
       const current = select.value;
       select.textContent = "";
-      foodUnits(food).forEach(function (u) { select.add(new Option(unitText(food, u), u)); });
+      foodUnits(food, withUnknown).forEach(function (u) { select.add(new Option(unitText(food, u), u)); });
       if (Array.from(select.options).some(function (o) { return o.value === current; })) select.value = current;
     }
-    function multiplier(food, amount, unit) {
+    // size: how much one of a generic unit is (grams, or ml for a per-100-ml food).
+    function multiplier(food, amount, unit, size) {
       if (!(amount > 0)) return 0;
-      if (unit === "g") return food.basis === "100g" ? amount / 100 : (food.basis === "serving" && food.servingGrams ? amount / food.servingGrams : 0);
-      if (unit === "ml") return food.basis === "100ml" ? amount / 100 : 0;
-      if (VOLUME_ML[unit]) return food.basis === "100ml" ? amount * VOLUME_ML[unit] / 100 : 0;
-      if (!food.hasServing) return 0;
-      return food.basis === "serving" ? amount : amount * (food.servingGrams || 0) / 100;
+      if (unit === "g" && food.basis === "100g") return amount / 100;
+      if (unit === "g" && food.basis === "serving" && food.servingGrams) return amount / food.servingGrams;
+      if (unit === "ml" && food.basis === "100ml") return amount / 100;
+      if (unit === "serving") {
+        if (!food.hasServing) return 0;
+        return food.basis === "serving" ? amount : amount * (food.servingGrams || 0) / 100;
+      }
+      if (VOLUME_ML[unit] && food.basis === "100ml") return amount * VOLUME_ML[unit] / 100;
+      if (genericUnits(food).indexOf(unit) !== -1) {
+        size = size || knownSize(food, unit);
+        if (!size) return 0;
+        return food.basis === "serving" ? amount / size : amount * size / 100;
+      }
+      return 0;
     }
     // A sensible starting amount when switching unit.
     function startAmount(food, unit) {
@@ -811,9 +1077,27 @@
 
     const grams = document.getElementById("logGrams");
     const logUnit = document.getElementById("logUnit");
+    const sizeField = document.getElementById("logSizeField");
+    const sizeInput = document.getElementById("logUnitSize");
+    function updateSizeField() {
+      const unit = logUnit.value;
+      const generic = Boolean(selected) && genericUnits(selected).indexOf(unit) !== -1;
+      sizeField.hidden = !generic;
+      sizeInput.disabled = !generic;  // not sent unless asked
+      sizeInput.required = generic;
+      if (!generic) { sizeInput.value = ""; return; }
+      const known = knownSize(selected, unit);
+      // Per-unit food logged in grams: "1 slice = ? g"; otherwise "1 tbsp = ? g" / "1 piece = ? ml".
+      const one = unit === "g" ? (selected.servingLabel || T.serving) : (unit === "ml" ? "ml" : (T.units[unit] || unit));
+      document.getElementById("logSizeLabel").textContent = T.size_of.replace("{unit}", one);
+      document.getElementById("logSizeUnit").textContent = unit === "g" && selected.basis === "serving" ? "g" : sizeUnit(selected);
+      sizeInput.value = known ? String(r1(known)) : String(sizeGuess(selected, unit));
+      document.getElementById("logSizeHint").textContent = known ? T.size_known : T.size_new;
+    }
+    sizeInput.addEventListener("input", function () { preview(); });
     function preview() {
       if (!selected) return;
-      const m = multiplier(selected, Number(grams.value) || 0, logUnit.value);
+      const m = multiplier(selected, Number(grams.value) || 0, logUnit.value, sizeField.hidden ? 0 : Number(sizeInput.value) || 0);
       document.getElementById("logKcal").textContent = fmtInt(selected.kcal * m);
       document.getElementById("logP").textContent = r1(selected.p * m);
       document.getElementById("logC").textContent = r1(selected.c * m);
@@ -823,6 +1107,7 @@
     logUnit.addEventListener("change", function () {
       // Switching to pieces/spoons: start at 1; back to grams or ml: one unit's size is a good guess.
       if (selected) grams.value = startAmount(selected, logUnit.value);
+      updateSizeField();
       preview();
     });
     rows.forEach(function (row) {
@@ -856,9 +1141,10 @@
       document.getElementById("logFoodTitle").textContent = food.name;
       document.getElementById("logMeal").value = activeMeal;
       logUnit.value = "";
-      fillUnits(logUnit, food);
+      fillUnits(logUnit, food, true);
       logUnit.value = defaultUnit(food);  // grams / ml, or 1 piece for per-unit foods
       grams.value = logUnit.value === "g" || logUnit.value === "ml" ? "" : "1";
+      updateSizeField();
       preview();
       open("foodAmountSheet");
       window.setTimeout(function () { grams.focus(); }, 250);
@@ -871,6 +1157,11 @@
       fetch(logAjaxUrl, { method: "POST", body: new FormData(form), headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" })
         .then(json)
         .then(function (data) {
+          // The server remembered "1 tbsp = 21 g"; so does the page, for the next log.
+          if (!sizeField.hidden && selected && Number(sizeInput.value) > 0) {
+            unitSizes[selected.id] = unitSizes[selected.id] || {};
+            unitSizes[selected.id][logUnit.value] = Number(sizeInput.value);
+          }
           setRing(data.nutrition_summary);
           renderMeals(data.nutrition_summary.meal_sections);
           close("foodAmountSheet");
