@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "ui.html" import icon, top, initials %}
+{% from "ui.html" import icon, top, initials, sheet, button %}
 {% set title = (client.name if client and viewer_is_admin else t("Chat")) if client else t("Chats") %}
 {% set page_class = "ui-chat-page" ~ (" has-thread" if client else "") ~ (" has-inbox" if inbox is not none else "") %}
 
@@ -26,7 +26,7 @@
               </span>
               <span class="ui-inbox__preview">
                 {%- if row.last -%}
-                  {% if row.last.sender_role == "admin" %}{{ t("You") }}: {% endif %}{{ row.last.body|truncate(60, True, "…") }}
+                  {% if row.last.sender_role == "admin" %}{{ t("You") }}: {% endif %}{{ ("📷 " ~ t("Photo")) if row.last.photo_state else row.last.body|truncate(60, True, "…") }}
                 {%- elif not row.has_login -%}{{ t("No login yet") }}
                 {%- else -%}{{ t("Say hello") }}{%- endif -%}
               </span>
@@ -44,6 +44,8 @@
     <section class="ui-thread" id="thread"
              data-poll-url="{{ url_for('poll_messages', client_id=client.id) }}"
              data-send-url="{{ url_for('send_message', client_id=client.id) }}"
+             data-photo-url="{{ url_for('send_chat_photo', client_id=client.id) }}"
+             data-open-url="{{ url_for('open_chat_photo', client_id=client.id, message_id=999999999) }}"
              data-last-id="{{ messages[-1].id if messages else 0 }}"
              data-seen-id="{{ seen_id }}">
       <header class="ui-thread__head">
@@ -74,8 +76,12 @@
             <div class="ui-thread__day" data-day="{{ m.day }}"><span>{{ m.day_label }}</span></div>
             {% set ns.day = m.day %}
           {% endif %}
-          <div class="ui-bubble{{ ' is-mine' if m.mine }}" data-id="{{ m.id }}">
-            <span class="ui-bubble__text">{{ m.body }}</span>
+          <div class="ui-bubble{{ ' is-mine' if m.mine }}{{ ' ui-bubble--photo' if m.photo }}" data-id="{{ m.id }}"{% if m.photo %} data-photo="{{ m.photo }}"{% endif %}>
+            {% if m.photo %}
+              <button type="button" class="ui-photochip" data-open-photo {% if m.mine or m.photo != 'sent' %}disabled{% endif %}>{{ icon("camera") }}<span data-photo-label></span></button>
+            {% else %}
+              <span class="ui-bubble__text">{{ m.body }}</span>
+            {% endif %}
             <span class="ui-bubble__time">{{ m.time }}</span>
           </div>
         {% endfor %}
@@ -88,12 +94,26 @@
       <form class="ui-composer" id="composer" method="POST" action="{{ url_for('send_message', client_id=client.id) }}" data-no-ajax>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="ui-composer__field">
+          <button type="button" class="ui-composer__photo" id="composerPhoto" aria-label="{{ t('Send a photo') }}">{{ icon("camera") }}</button>
+          <input type="file" id="composerPhotoInput" accept="image/*" hidden>
           <label class="ui-hidden" for="composerInput">{{ t("Message") }}</label>
           <textarea id="composerInput" name="body" rows="1" maxlength="2000" placeholder="{{ t('Message…') }}" required></textarea>
           <button type="submit" class="ui-composer__send">{{ t("Send") }}</button>
         </div>
       </form>
     </section>
+    {% call sheet("photoSendSheet", t("Send photo")) %}
+      <div class="ui-form">
+        <img class="ui-photosend__preview" id="photoSendPreview" alt="">
+        <p class="ui-field__hint">{{ t("They can open it once, then it's deleted. Photos nobody opens are deleted after 7 days.") }}</p>
+        {{ button(t("Send"), block=True, attrs='id="photoSendGo"') }}
+      </div>
+    {% endcall %}
+    <div class="ui-photoview" id="photoView" role="dialog" aria-modal="true" aria-label="{{ t('Photo') }}" hidden>
+      <button type="button" class="ui-photoview__close" id="photoViewClose" aria-label="{{ t('Close') }}"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <img id="photoViewImg" alt="">
+      <p class="ui-photoview__note">{{ t("View once: this photo is deleted when you close it.") }}</p>
+    </div>
   {% elif inbox is not none %}
     <section class="ui-thread ui-thread--empty">
       <div class="ui-empty">{{ icon("note") }}<span>{{ t("Pick a client to open your conversation.") }}</span></div>
@@ -128,7 +148,24 @@
       "no_devices": t("Delivered in the app. They haven't turned on notifications on their phone yet."),
       "not_configured": t("Delivered in the app. Phone notifications aren't set up on the server."),
       "push_error": t("Delivered in the app, but their phone's notification service refused it: {reason}"),
+      "photo_view": t("Photo · Tap to view"),
+      "photo_waiting": t("Photo · Not opened yet"),
+      "photo_opened": t("Photo · Opened"),
+      "photo_expired": t("Photo · Expired"),
+      "photo_sending": t("Sending photo…"),
+      "photo_failed": t("Couldn't open the photo. Check your connection."),
     }|tojson }};
+    const cameraIcon = {{ icon("camera")|string|tojson }};
+    // View-once photo bubbles: the label and whether it can be opened follow its state.
+    function setPhotoState(b, state) {
+      b.dataset.photo = state;
+      const mine = b.classList.contains("is-mine");
+      const btn = b.querySelector("[data-open-photo]");
+      const label = b.querySelector("[data-photo-label]");
+      label.textContent = state === "opened" ? T.photo_opened : state === "expired" ? T.photo_expired : (mine ? T.photo_waiting : T.photo_view);
+      btn.disabled = mine || state !== "sent";
+    }
+    list.querySelectorAll(".ui-bubble[data-photo]").forEach(function (b) { setPhotoState(b, b.dataset.photo); });
     let lastId = Number(thread.dataset.lastId) || 0;
     let seenId = Number(thread.dataset.seenId) || 0;
     let sending = false;
@@ -163,15 +200,27 @@
         list.insertBefore(sep, seenEl);
       }
       const b = document.createElement("div");
-      b.className = "ui-bubble" + (m.mine ? " is-mine" : "");
+      b.className = "ui-bubble" + (m.mine ? " is-mine" : "") + (m.photo ? " ui-bubble--photo" : "");
       b.dataset.id = m.id;
-      const text = document.createElement("span");
-      text.className = "ui-bubble__text";
-      text.textContent = m.body;
+      let content;
+      if (m.photo) {
+        b.dataset.photo = m.photo;
+        content = document.createElement("button");
+        content.type = "button"; content.className = "ui-photochip";
+        content.setAttribute("data-open-photo", "");
+        content.innerHTML = cameraIcon;
+        const label = document.createElement("span"); label.setAttribute("data-photo-label", "");
+        content.appendChild(label);
+      } else {
+        content = document.createElement("span");
+        content.className = "ui-bubble__text";
+        content.textContent = m.body;
+      }
       const time = document.createElement("span");
       time.className = "ui-bubble__time";
       time.textContent = m.time;
-      b.append(text, time);
+      b.append(content, time);
+      if (m.photo) setPhotoState(b, m.photo);
       list.insertBefore(b, seenEl);
       lastId = Math.max(lastId, m.id);
     }
@@ -185,6 +234,10 @@
           if (!data.ok) return;
           const stick = atBottom();
           data.messages.forEach(append);
+          Object.keys(data.photo_states || {}).forEach(function (id) {
+            const b = list.querySelector('.ui-bubble[data-id="' + id + '"][data-photo]');
+            if (b && b.dataset.photo !== data.photo_states[id]) setPhotoState(b, data.photo_states[id]);
+          });
           seenId = data.seen_id || seenId;
           updateSeen();
           if (stick && data.messages.length) toBottom();
@@ -245,6 +298,96 @@
       // Enter sends on a keyboard; on phones Enter adds a line and the send button sends.
       const touch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
       if (e.key === "Enter" && !e.shiftKey && !touch) { e.preventDefault(); form.requestSubmit(); }
+    });
+
+    // ----- Photos: shrunk on the phone, sent view-once -----
+    const photoBtn = document.getElementById("composerPhoto");
+    const photoInput = document.getElementById("composerPhotoInput");
+    function shrinkPhoto(file) {
+      // Longest side 1600 px, JPEG 80%: about 200-400 KB instead of several MB.
+      if (!window.createImageBitmap || !file.type || file.type.indexOf("image/") !== 0) return Promise.resolve(file);
+      return createImageBitmap(file).then(function (bmp) {
+        const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(bmp.width * scale);
+        c.height = Math.round(bmp.height * scale);
+        c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+        return new Promise(function (resolve) { c.toBlob(function (b) { resolve(b || file); }, "image/jpeg", 0.8); });
+      }).catch(function () { return file; });
+    }
+    function sendPhoto(photo) {
+      sending = true;
+      note(T.photo_sending, false);
+      Promise.resolve(photo)
+        .then(function (photo) {
+          const data = new FormData();
+          data.append("csrf_token", form.elements.csrf_token.value);
+          data.append("photo", photo, "photo.jpg");
+          return fetch(thread.dataset.photoUrl, { method: "POST", body: data, credentials: "same-origin", headers: { "X-Requested-With": "XMLHttpRequest" } });
+        })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+        .then(function (res) {
+          if (!res.ok || !res.d.ok) throw new Error(res.d.error || T.failed);
+          append(res.d.message);
+          reportPush(res.d.push);
+          updateSeen();
+          toBottom();
+        })
+        .catch(function (err) { note(err.message || T.failed, true); })
+        .finally(function () { sending = false; });
+    }
+    // Pick -> shrink -> preview sheet -> Send.
+    const sendSheet = document.getElementById("photoSendSheet");
+    const sendPreview = document.getElementById("photoSendPreview");
+    let pendingPhoto = null;
+    photoBtn.addEventListener("click", function () { if (!sending) photoInput.click(); });
+    photoInput.addEventListener("change", function () {
+      const file = photoInput.files && photoInput.files[0];
+      photoInput.value = "";  // picking the same photo again still fires
+      if (!file) return;
+      shrinkPhoto(file).then(function (photo) {
+        pendingPhoto = photo;
+        const reader = new FileReader();  // a data: URL; the page's security policy blocks blob: images
+        reader.onload = function () { sendPreview.src = reader.result; sendSheet.classList.add("is-open"); };
+        reader.readAsDataURL(photo);
+      });
+    });
+    document.getElementById("photoSendGo").addEventListener("click", function () {
+      sendSheet.classList.remove("is-open");
+      sendPreview.removeAttribute("src");
+      if (pendingPhoto) sendPhoto(pendingPhoto);
+      pendingPhoto = null;
+    });
+
+    const viewer = document.getElementById("photoView");
+    const viewerImg = document.getElementById("photoViewImg");
+    function closeViewer() {
+      viewerImg.removeAttribute("src");  // the only copy is gone once this closes
+      viewer.hidden = true;
+      document.body.classList.remove("ui-photoview-open");
+    }
+    document.getElementById("photoViewClose").addEventListener("click", closeViewer);
+    list.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-open-photo]");
+      if (!btn || btn.disabled) return;
+      const b = btn.closest(".ui-bubble");
+      btn.disabled = true;
+      const data = new FormData();
+      data.append("csrf_token", form.elements.csrf_token.value);
+      fetch(thread.dataset.openUrl.replace("999999999", b.dataset.id), { method: "POST", body: data, credentials: "same-origin", cache: "no-store", headers: { "X-Requested-With": "XMLHttpRequest" } })
+        .then(function (r) { return r.json().catch(function () { return {}; }); })
+        .then(function (d) {
+          if (!d.ok) {
+            if (d.state) setPhotoState(b, d.state); else btn.disabled = false;
+            note(d.error || T.photo_failed, true);
+            return;
+          }
+          setPhotoState(b, "opened");
+          viewerImg.src = d.image;
+          viewer.hidden = false;
+          document.body.classList.add("ui-photoview-open");
+        })
+        .catch(function () { btn.disabled = false; note(T.photo_failed, true); });
     });
 
     updateSeen();

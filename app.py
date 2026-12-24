@@ -40,6 +40,7 @@ except ImportError:
     openpyxl = None
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 try:
     import requests
@@ -785,14 +786,81 @@ class MembershipPause(db.Model):
     created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
 
 
+# ---- Chat encryption at rest ----
+# Messages and chat photos are stored encrypted (Fernet: AES-128-CBC + HMAC-SHA256),
+# so a copy of the database alone can't be read. The key is not in the database:
+# CHAT_ENCRYPTION_KEY if set (any long random string), else one derived from the
+# app's SECRET_KEY. Both are always tried when reading, so setting
+# CHAT_ENCRYPTION_KEY later keeps older messages readable; `flask encrypt-chat`
+# (run on every start) re-encrypts them with it.
+CHAT_CIPHER_PREFIX = "enc1:"
+_chat_keys = None
+
+
+def _fernet_from_secret(label: bytes, secret) -> Fernet:
+    secret = secret if isinstance(secret, bytes) else str(secret).encode("utf-8")
+    return Fernet(base64.urlsafe_b64encode(hmac.new(secret, label, hashlib.sha256).digest()))
+
+
+def chat_keys() -> list:
+    """Encryption keys, newest first: the first encrypts, all of them decrypt."""
+    global _chat_keys
+    if _chat_keys is None:
+        keys = []
+        explicit = (os.environ.get("CHAT_ENCRYPTION_KEY") or "").strip()
+        if explicit:
+            keys.append(_fernet_from_secret(b"chat-encryption-key-v1", explicit))
+        keys.append(_fernet_from_secret(b"chat-encryption-from-secret-key-v1", app.config["SECRET_KEY"]))
+        _chat_keys = keys
+    return _chat_keys
+
+
+def chat_cipher() -> MultiFernet:
+    return MultiFernet(chat_keys())
+
+
+def encrypt_text(value: str) -> str:
+    return CHAT_CIPHER_PREFIX + chat_cipher().encrypt((value or "").encode("utf-8")).decode("ascii")
+
+
+def decrypt_text(stored: str | None):
+    """The plain text, or None if it can't be decrypted. Older, unencrypted rows are returned as they are."""
+    if not stored or not stored.startswith(CHAT_CIPHER_PREFIX):
+        return stored or ""
+    try:
+        return chat_cipher().decrypt(stored[len(CHAT_CIPHER_PREFIX):].encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError):
+        app.logger.error("Chat message could not be decrypted (wrong CHAT_ENCRYPTION_KEY/SECRET_KEY?)")
+        return None
+
+
 class Message(db.Model):
     """One chat message between the coach and a client. Each client has a single thread."""
     id = db.Column(db.Integer, primary_key=True)
     client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
     sender_role = db.Column(db.String(20), nullable=False)  # "admin" or "client"
-    body = db.Column(db.Text, nullable=False)
+    body_stored = db.Column("body", db.Text, nullable=False)  # encrypted; use .body
     created_at = db.Column(db.DateTime, default=utc_now, nullable=False, index=True)
     read_at = db.Column(db.DateTime, nullable=True)  # when the other side opened it
+    # View-once photo: None for text; "sent" until opened, then "opened"; "expired" if never opened.
+    photo_state = db.Column(db.String(10), nullable=True)
+
+    @property
+    def body(self):
+        text = decrypt_text(self.body_stored)
+        return t("This message can't be read.") if text is None else text
+
+    @body.setter
+    def body(self, value):
+        self.body_stored = encrypt_text(value)
+
+
+class ChatPhoto(db.Model):
+    """The encrypted image of a view-once chat photo. Deleted once opened, or after CHAT_PHOTO_TTL_DAYS."""
+    id = db.Column(db.Integer, primary_key=True)
+    message_id = db.Column(db.Integer, db.ForeignKey("message.id"), nullable=False, unique=True, index=True)
+    data = db.Column(db.LargeBinary, nullable=False)
+    created_at = db.Column(db.DateTime, default=utc_now, nullable=False, index=True)
 
 
 class BudgetWeek(db.Model):
@@ -3445,6 +3513,53 @@ def seed_admin_command():
     click.echo("seed-admin complete")
 
 
+@app.cli.command("encrypt-chat")
+def encrypt_chat_command():
+    """Encrypt chat messages still stored as plain text (or with an older key); delete expired photos."""
+    # Runs on every start, before the web server: it must never stop the app from starting.
+    try:
+        encrypt_chat_messages()
+    except Exception as exc:
+        db.session.rollback()
+        click.echo(f"encrypt-chat failed (the app starts anyway): {exc}")
+
+
+def encrypt_chat_messages():
+    cipher, current = chat_cipher(), chat_keys()[0]
+    changed = 0
+
+    def on_current_key(token: bytes) -> bool:
+        try:
+            current.decrypt(token)
+            return True
+        except InvalidToken:
+            return False
+
+    for m in Message.query.order_by(Message.id.asc()).all():
+        stored = m.body_stored or ""
+        if stored.startswith(CHAT_CIPHER_PREFIX):
+            token = stored[len(CHAT_CIPHER_PREFIX):].encode("ascii")
+            if on_current_key(token):
+                continue
+            try:
+                m.body_stored = CHAT_CIPHER_PREFIX + cipher.rotate(token).decode("ascii")
+            except InvalidToken:
+                continue  # can't be read with any key we have; leave it alone
+        else:
+            m.body = stored
+        changed += 1
+    for photo in ChatPhoto.query.all():
+        if not on_current_key(photo.data):
+            try:
+                photo.data = cipher.rotate(photo.data)
+                changed += 1
+            except InvalidToken:
+                pass
+    db.session.commit()
+    purged = purge_expired_chat_photos()
+    click.echo(f"encrypt-chat: {changed} message(s) encrypted, {purged} expired photo(s) deleted")
+
+
 @app.cli.command("import-capnutra")
 def import_capnutra_command():
     """Import CAPNUTRA Serbian FCDB foods into the shared nutrition library."""
@@ -4912,6 +5027,9 @@ def delete_client_data(client: Client):
     ).delete(synchronize_session=False)
     FoodLogEntry.query.filter(
         or_(FoodLogEntry.client_id == cid, FoodLogEntry.food_id.in_(own_food_ids))
+    ).delete(synchronize_session=False)
+    ChatPhoto.query.filter(
+        ChatPhoto.message_id.in_(db.session.query(Message.id).filter(Message.client_id == cid))
     ).delete(synchronize_session=False)
     for model in (FoodItem, StrengthLogEntry, Measurement, SessionLog, ClientNote,
                   Appointment, ProgressPhoto, ClientGoal, Payment, MembershipPause, Message):
@@ -6501,7 +6619,8 @@ def serialize_message(m: Message):
     return {
         "id": m.id,
         "mine": m.sender_role == viewer_role(),
-        "body": m.body,
+        "body": "" if m.photo_state else m.body,
+        "photo": m.photo_state,
         "time": local.strftime("%H:%M"),
         "day": local.date().isoformat(),
         "day_label": message_day_label(local.date()),
@@ -6630,6 +6749,7 @@ def message_thread(client_id):
     if not is_admin() and viewer and viewer.must_change_password:
         return redirect(url_for("client_profile", client_id=client_id, tab="me", err="You must set a new password before using other tabs."))
     client = get_or_404(Client, client_id)
+    purge_expired_chat_photos()
     mark_thread_read(client.id)
     recent = (
         Message.query.filter_by(client_id=client.id)
@@ -6680,6 +6800,116 @@ def send_message(client_id):
     return redirect(url_for("message_thread", client_id=client.id))
 
 
+CHAT_PHOTO_MAX_DIMENSION = 1600
+CHAT_PHOTO_QUALITY = 80
+CHAT_PHOTO_TTL_DAYS = 7
+
+
+def purge_expired_chat_photos():
+    """Delete view-once photos nobody opened within CHAT_PHOTO_TTL_DAYS."""
+    cutoff = utc_now() - timedelta(days=CHAT_PHOTO_TTL_DAYS)
+    expired = ChatPhoto.query.filter(ChatPhoto.created_at < cutoff).all()
+    if not expired:
+        return 0
+    ids = [p.message_id for p in expired]
+    for photo in expired:
+        db.session.delete(photo)
+    Message.query.filter(Message.id.in_(ids), Message.photo_state == "sent").update(
+        {"photo_state": "expired"}, synchronize_session=False)
+    db.session.commit()
+    return len(expired)
+
+
+def prepare_chat_photo(file_storage) -> bytes:
+    """Re-encode an upload as a JPEG of at most 1600 px. Drops metadata such as GPS location."""
+    raw = file_storage.read(app.config["MAX_PHOTO_UPLOAD_BYTES"] + 1)
+    if not raw or len(raw) > app.config["MAX_PHOTO_UPLOAD_BYTES"]:
+        raise ValueError("size")
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            img = ImageOps.exif_transpose(img)
+            img = img.convert("RGB")
+            img.thumbnail((CHAT_PHOTO_MAX_DIMENSION, CHAT_PHOTO_MAX_DIMENSION))
+            out = io.BytesIO()
+            img.save(out, "JPEG", quality=CHAT_PHOTO_QUALITY, optimize=True)
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise ValueError("image") from exc
+    return out.getvalue()
+
+
+def chat_photo_states(client_id: int):
+    """Current state of the viewer's own recent photos, so 'Opened' shows up without reloading."""
+    rows = (
+        Message.query.with_entities(Message.id, Message.photo_state)
+        .filter(Message.client_id == client_id, Message.sender_role == viewer_role(), Message.photo_state.isnot(None))
+        .order_by(Message.id.desc()).limit(MESSAGE_PAGE_SIZE).all()
+    )
+    return {str(mid): state for mid, state in rows}
+
+
+@app.route("/messages/<int:client_id>/photo", methods=["POST"])
+@login_required
+def send_chat_photo(client_id):
+    if not can_open_thread(client_id):
+        return jsonify({"ok": False, "error": "Forbidden"}), 403
+    client = get_or_404(Client, client_id)
+    upload = request.files.get("photo")
+    if not upload:
+        return jsonify({"ok": False, "error": t("Choose a photo first.")}), 400
+    try:
+        jpeg = prepare_chat_photo(upload)
+    except ValueError as exc:
+        err = t("Photos can be up to 10 MB.") if str(exc) == "size" else t("That file isn't a photo we can open.")
+        return jsonify({"ok": False, "error": err}), 400
+    purge_expired_chat_photos()
+    message = Message(client_id=client.id, sender_role=viewer_role(), body="", photo_state="sent")
+    db.session.add(message)
+    db.session.flush()
+    db.session.add(ChatPhoto(message_id=message.id, data=chat_cipher().encrypt(jpeg)))
+    db.session.commit()
+    preview = "📷 " + t("Photo")
+    if is_admin():
+        push = notify_client_of_message(client, preview)
+    else:
+        push = None
+        try:
+            notify_admin_of_message(client, preview)
+        except Exception as exc:
+            app.logger.warning("admin message push failed client=%s error=%s", client.id, exc)
+    return jsonify({"ok": True, "message": serialize_message(message), "push": push})
+
+
+@app.route("/messages/<int:client_id>/photo/<int:message_id>/open", methods=["POST"])
+@login_required
+def open_chat_photo(client_id, message_id):
+    """Hand the photo to the person it was sent to, once, and delete it from the server."""
+    if not can_open_thread(client_id):
+        return jsonify({"ok": False, "error": "Forbidden"}), 403
+    message = Message.query.filter_by(id=message_id, client_id=client_id).first_or_404()
+    if message.sender_role == viewer_role() or not message.photo_state:
+        return jsonify({"ok": False, "error": t("Only the person it was sent to can open this photo.")}), 403
+    photo = ChatPhoto.query.filter_by(message_id=message.id).first()
+    if not photo or message.photo_state != "sent":
+        if message.photo_state == "sent":
+            message.photo_state = "expired"
+            db.session.commit()
+        return jsonify({"ok": False, "state": message.photo_state, "error": t("This photo was already opened.") if message.photo_state == "opened" else t("This photo expired before it was opened.")}), 410
+    try:
+        jpeg = chat_cipher().decrypt(photo.data)
+    except InvalidToken:
+        app.logger.error("Chat photo %s could not be decrypted", message.id)
+        jpeg = None
+    db.session.delete(photo)
+    message.photo_state = "opened"
+    message.read_at = message.read_at or utc_now()
+    db.session.commit()
+    if jpeg is None:
+        return jsonify({"ok": False, "state": "opened", "error": t("This message can't be read.")}), 500
+    resp = jsonify({"ok": True, "image": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.route("/messages/unread")
 @login_required
 def unread_message_count():
@@ -6706,6 +6936,7 @@ def poll_messages(client_id):
         "ok": True,
         "messages": [serialize_message(m) for m in new],
         "seen_id": last_seen_message_id(client_id),
+        "photo_states": chat_photo_states(client_id),
     })
 
 

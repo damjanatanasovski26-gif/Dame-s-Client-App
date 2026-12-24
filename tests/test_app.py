@@ -1,12 +1,14 @@
+import base64
+import io
 import os
 import tempfile
 import unittest
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.engine import Engine
 from werkzeug.security import check_password_hash, generate_password_hash
 from openpyxl import Workbook
@@ -19,7 +21,8 @@ os.close(_fd)
 os.environ["TRAINER_DATABASE_URI"] = f"sqlite:///{TEST_DB_PATH}"
 os.environ.pop("DATABASE_URL", None)
 
-from app import app, db, add_months, get_current_plan, local_today, payment_due_date, send_due_payment_reminders, MembershipPause, Message, BudgetDay, BudgetWeek, Client, ClientGoal, ClientNote, FoodItem, FoodLogEntry, Measurement, Payment, PaymentReminderLog, PushSubscription, SessionLog, StrengthLogEntry, User, WeightReminderLog, import_capnutra_foods, seed_admin, is_probable_nutrition_label, parse_capnutra_food_rows, parse_capnutra_total_pages, parse_label_text, scan_label_file_text, seed_reference_foods
+from app import app, db, ChatPhoto, add_months, get_current_plan, local_today, payment_due_date, send_due_payment_reminders, MembershipPause, Message, BudgetDay, BudgetWeek, Client, ClientGoal, ClientNote, FoodItem, FoodLogEntry, Measurement, Payment, PaymentReminderLog, PushSubscription, SessionLog, StrengthLogEntry, User, WeightReminderLog, import_capnutra_foods, seed_admin, is_probable_nutrition_label, parse_capnutra_food_rows, parse_capnutra_total_pages, parse_label_text, scan_label_file_text, seed_reference_foods
+import app as app_module
 
 
 @event.listens_for(Engine, "connect")
@@ -1852,6 +1855,107 @@ class TrainerAppTests(unittest.TestCase):
         self.client.get("/logout")
         self._login("real_user", "pass123")
         self.assertEqual(self.client.get("/export/foods.csv").status_code, 403)
+
+    # ----- Chat: encryption at rest and view-once photos -----
+    def _raw_bodies(self):
+        with app.app_context():
+            return [r[0] for r in db.session.execute(text("SELECT body FROM message ORDER BY id")).all()]
+
+    def _jpeg(self, size=(3000, 2000)):
+        from PIL import Image as PILImage
+        buf = io.BytesIO()
+        PILImage.new("RGB", size, (200, 120, 40)).save(buf, "JPEG", quality=95)
+        buf.seek(0)
+        return buf
+
+    def test_chat_messages_are_stored_encrypted(self):
+        client_id = self._coach_with_client()
+        resp = self.client.post(f"/messages/{client_id}/send", data={"body": "Squat 3x5 today"}, headers={"X-Requested-With": "XMLHttpRequest"})
+        self.assertTrue(resp.get_json()["ok"])
+        raw = self._raw_bodies()[0]
+        self.assertTrue(raw.startswith("enc1:"))
+        self.assertNotIn("Squat", raw)
+        with app.app_context():
+            self.assertEqual(Message.query.one().body, "Squat 3x5 today")
+        self.assertIn(b"Squat 3x5 today", self.client.get(f"/messages/{client_id}").data)
+
+    def test_encrypt_chat_command_encrypts_old_messages_and_follows_a_new_key(self):
+        client_id = self._coach_with_client()
+        with app.app_context():
+            db.session.execute(text("INSERT INTO message (client_id, sender_role, body, created_at) VALUES (:c, 'client', 'old plain text', :t)"),
+                               {"c": client_id, "t": datetime(2026, 1, 1)})
+            db.session.commit()
+        runner = app.test_cli_runner()
+        self.assertIn("1 message(s) encrypted", runner.invoke(args=["encrypt-chat"]).output)
+        self.assertTrue(self._raw_bodies()[0].startswith("enc1:"))
+        self.assertIn("0 message(s) encrypted", runner.invoke(args=["encrypt-chat"]).output)
+        # Setting CHAT_ENCRYPTION_KEY later: old messages stay readable and move to the new key.
+        before = self._raw_bodies()[0]
+        with patch.dict(os.environ, {"CHAT_ENCRYPTION_KEY": "a-long-random-test-passphrase"}), patch.object(app_module, "_chat_keys", None):
+            with app.app_context():
+                self.assertEqual(Message.query.one().body, "old plain text")
+            self.assertIn("1 message(s) encrypted", runner.invoke(args=["encrypt-chat"]).output)
+            self.assertNotEqual(self._raw_bodies()[0], before)
+            with app.app_context():
+                self.assertEqual(Message.query.one().body, "old plain text")
+        app_module._chat_keys = None
+
+    def test_view_once_photo_is_deleted_after_opening(self):
+        client_id = self._coach_with_client()
+        self.client.get("/logout")
+        self._login("real_user", "pass123")
+        resp = self.client.post(f"/messages/{client_id}/photo", data={"photo": (self._jpeg(), "big.jpg")}, content_type="multipart/form-data")
+        data = resp.get_json()
+        self.assertTrue(data["ok"], resp.data)
+        self.assertEqual((data["message"]["photo"], data["message"]["body"]), ("sent", ""))
+        msg_id = data["message"]["id"]
+        with app.app_context():
+            stored = ChatPhoto.query.one().data
+            self.assertFalse(stored.startswith(b"\xff\xd8"))  # encrypted, not a plain JPEG
+        # The sender can't open their own view-once photo.
+        self.assertEqual(self.client.post(f"/messages/{client_id}/photo/{msg_id}/open").status_code, 403)
+        self.client.get("/logout")
+        self._login("coach", "pass123")
+        self.assertIn("📷".encode(), self.client.get("/messages").data)
+        resp = self.client.post(f"/messages/{client_id}/photo/{msg_id}/open")
+        image = resp.get_json()["image"]
+        self.assertTrue(image.startswith("data:image/jpeg;base64,"))
+        from PIL import Image as PILImage
+        with PILImage.open(io.BytesIO(base64.b64decode(image.split(",", 1)[1]))) as img:
+            self.assertEqual(max(img.size), 1600)
+        with app.app_context():
+            self.assertEqual(ChatPhoto.query.count(), 0)
+            self.assertEqual(db.session.get(Message, msg_id).photo_state, "opened")
+        again = self.client.post(f"/messages/{client_id}/photo/{msg_id}/open")
+        self.assertEqual((again.status_code, again.get_json()["state"]), (410, "opened"))
+
+    def test_unopened_photos_expire_after_seven_days(self):
+        client_id = self._coach_with_client()
+        msg_id = self.client.post(f"/messages/{client_id}/photo", data={"photo": (self._jpeg((800, 600)), "a.jpg")},
+                                  content_type="multipart/form-data").get_json()["message"]["id"]
+        with app.app_context():
+            ChatPhoto.query.one().created_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=8)
+            db.session.commit()
+        self.client.get(f"/messages/{client_id}")
+        with app.app_context():
+            self.assertEqual(ChatPhoto.query.count(), 0)
+            self.assertEqual(db.session.get(Message, msg_id).photo_state, "expired")
+        poll = self.client.get(f"/messages/{client_id}/poll?after=0").get_json()
+        self.assertEqual(poll["photo_states"], {str(msg_id): "expired"})
+
+    def test_chat_photo_rejects_files_that_are_not_images(self):
+        client_id = self._coach_with_client()
+        resp = self.client.post(f"/messages/{client_id}/photo", data={"photo": (io.BytesIO(b"not an image"), "x.jpg")}, content_type="multipart/form-data")
+        self.assertEqual(resp.status_code, 400)
+        with app.app_context():
+            self.assertEqual(Message.query.count(), 0)
+
+    def test_deleting_a_client_removes_their_chat_photos(self):
+        client_id = self._coach_with_client()
+        self.client.post(f"/messages/{client_id}/photo", data={"photo": (self._jpeg((400, 300)), "a.jpg")}, content_type="multipart/form-data")
+        self.client.post(f"/delete/{client_id}")
+        with app.app_context():
+            self.assertEqual((ChatPhoto.query.count(), Message.query.count()), (0, 0))
 
 if __name__ == "__main__":
     unittest.main()
