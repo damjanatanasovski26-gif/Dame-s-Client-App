@@ -93,7 +93,12 @@
                 <button type="button" class="ui-logitem" data-log-detail
                   data-meal="{{ meal_key }}" data-name="{{ item.display_name }}" data-grams="{{ item.quantity_grams or '' }}" data-qty="{{ item.quantity_label }}"
                   data-kcal="{{ item.calories }}" data-protein="{{ item.protein }}" data-carbs="{{ item.carbs }}" data-fat="{{ item.fat }}"
-                  data-note="{{ item.note or '' }}" aria-label="{{ t('Details') }}: {{ item.display_name }}">
+                  data-note="{{ item.note or '' }}" data-log-id="{{ item.id }}" data-amount="{{ item.entered_amount }}" data-unit-kind="{{ item.unit_kind }}"
+                  {%- set f = item.food %}
+                  data-f-kcal="{{ f.calories_per_100g if f else 0 }}" data-f-protein="{{ f.protein_per_100g if f else 0 }}" data-f-carbs="{{ f.carbs_per_100g if f else 0 }}" data-f-fat="{{ f.fat_per_100g if f else 0 }}"
+                  data-f-basis="{{ f.nutrition_basis if f else '100g' }}" data-f-has-serving="{{ 1 if f and f.has_serving else 0 }}"
+                  data-f-serving-label="{{ (f.serving_label or '') if f and f.has_serving else '' }}" data-f-serving-grams="{{ (f.serving_grams or '') if f else '' }}"
+                  aria-label="{{ t('Details') }}: {{ item.display_name }}">
                   <span class="ui-row__main"><span class="ui-row__title">{{ item.display_name }}</span><span class="ui-row__sub">{{ item.quantity_label }}</span></span>
                   <span class="num" style="font-size:16px">{{ item.calories|round|int }} kcal</span>
                 </button>
@@ -256,6 +261,27 @@
     <span class="ui-row__sub" id="detailPer100"></span>
     <p class="ui-field__hint" id="detailNote" hidden></p>
   </div>
+  <form class="ui-form" id="logEditForm" data-no-ajax>
+    <p class="ui-field__hint">{{ t("Ate more? Change the amount, or add the same again.") }}</p>
+    <div class="ui-fields-2">
+      <div class="ui-field">
+        <label class="ui-field__label" for="logEditAmount">{{ t("Amount") }}</label>
+        <input id="logEditAmount" class="ui-input" type="number" name="amount" min="0" step="any" inputmode="decimal" required>
+      </div>
+      <div class="ui-field">
+        <label class="ui-field__label" for="logEditUnit">{{ t("Unit") }}</label>
+        <select id="logEditUnit" class="ui-select" name="unit"></select>
+      </div>
+    </div>
+    <button type="button" class="ui-btn ui-btn--secondary ui-btn--sm" id="logEditAgain" style="align-self:flex-start">{{ icon("plus") }}<span></span></button>
+    <div class="ui-field">
+      <label class="ui-field__label" for="logEditMeal">{{ t("Meal") }}</label>
+      <select id="logEditMeal" class="ui-select" name="meal_type">
+        {% for key, label in meal_keys %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    {{ button(t("Save changes"), type="submit", block=True, attrs='id="logEditSave"') }}
+  </form>
 {% endcall %}
 
 {# ---------- Edit / remove a library food ---------- #}
@@ -358,6 +384,7 @@
     const editFoodUrl = {{ url_for('edit_food_item', client_id=client.id, food_id=999999999)|tojson }};
     const deleteFoodUrl = {{ url_for('delete_food_item', client_id=client.id, food_id=999999999)|tojson }};
     const barcodeUrl = {{ url_for('lookup_food_barcode', client_id=client.id)|tojson }};
+    const editLogUrl = {{ url_for('edit_food_log_entry', client_id=client.id, log_id=999999999)|tojson }};
     const zxingSrc = {{ (url_for('static', filename='js/vendor/zxing-library-0.23.0.min.js'))|tojson }};
     const months = {{ [month_name(1)[:3], month_name(2)[:3], month_name(3)[:3], month_name(4)[:3], month_name(5)[:3], month_name(6)[:3], month_name(7)[:3], month_name(8)[:3], month_name(9)[:3], month_name(10)[:3], month_name(11)[:3], month_name(12)[:3]]|tojson }};
     const days = {{ [t("Monday"), t("Tuesday"), t("Wednesday"), t("Thursday"), t("Friday"), t("Saturday"), t("Sunday")]|tojson }};
@@ -449,7 +476,13 @@
           detail.setAttribute("aria-label", T.details + ": " + item.food_name);
           Object.assign(detail.dataset, {
             meal: card.dataset.mealSection, name: item.food_name, grams: item.quantity_grams || "", qty: item.quantity_label,
-            kcal: item.calories, protein: item.protein, carbs: item.carbs, fat: item.fat, note: item.note || ""
+            kcal: item.calories, protein: item.protein, carbs: item.carbs, fat: item.fat, note: item.note || "",
+            logId: item.id, amount: item.amount, unitKind: item.unit_kind
+          });
+          const fd = item.food || {};
+          Object.assign(detail.dataset, {
+            fKcal: fd.kcal || 0, fProtein: fd.protein || 0, fCarbs: fd.carbs || 0, fFat: fd.fat || 0, fBasis: fd.basis || "100g",
+            fHasServing: fd.has_serving ? "1" : "0", fServingLabel: fd.has_serving ? (fd.serving_label || "") : "", fServingGrams: fd.serving_grams || "",
           });
           const main = document.createElement("span");
           main.className = "ui-row__main";
@@ -526,7 +559,87 @@
       const note = document.getElementById("detailNote");
       note.textContent = d.note || "";
       note.hidden = !d.note;
+      startLogEdit(d);
       open("foodDetailSheet");
+    });
+
+    // ----- Change the amount of a logged food -----
+    const editForm = document.getElementById("logEditForm");
+    const editAmount = document.getElementById("logEditAmount");
+    const editUnit = document.getElementById("logEditUnit");
+    const editAgain = document.getElementById("logEditAgain");
+    let editing = null;
+
+    function qtyText(amount, unitKind, food) {
+      return unitKind === "g" ? r1(amount) + " g" : r1(amount) + " × " + (food.servingLabel || T.serving);
+    }
+    function startLogEdit(d) {
+      const food = foodFromData({
+        kcal: d.fKcal, protein: d.fProtein, carbs: d.fCarbs, fat: d.fFat, basis: d.fBasis,
+        hasServing: d.fHasServing, servingLabel: d.fServingLabel, servingGrams: d.fServingGrams,
+      });
+      editing = {
+        id: d.logId, amount: Number(d.amount) || 0, unitKind: d.unitKind || "g", food: food,
+        kcal: Number(d.kcal) || 0, p: Number(d.protein) || 0, c: Number(d.carbs) || 0, f: Number(d.fat) || 0,
+      };
+      editUnit.value = "";
+      fillUnits(editUnit, food);
+      if (!Array.from(editUnit.options).some(function (o) { return o.value === editing.unitKind; })) {
+        // The food was changed in the library since; keep the unit this entry was logged in.
+        editUnit.add(new Option(editing.unitKind === "g" ? T.grams_unit : servingText(food), editing.unitKind));
+      }
+      editUnit.value = editing.unitKind;
+      editAmount.value = editing.amount ? String(r1(editing.amount)) : "";
+      document.getElementById("logEditMeal").value = d.meal || "snack";
+      editAgain.hidden = !editing.amount;
+      editAgain.querySelector("span").textContent = qtyText(editing.amount, editing.unitKind, food);
+    }
+    // Same unit: scale what was logged (as the server does); another unit: from the food.
+    function editPreview() {
+      if (!editing) return;
+      const amount = Number(editAmount.value) || 0;
+      let v;
+      if (editUnit.value === editing.unitKind && editing.amount) {
+        const ratio = amount / editing.amount;
+        v = [editing.kcal * ratio, editing.p * ratio, editing.c * ratio, editing.f * ratio];
+      } else {
+        const m = multiplier(editing.food, amount, editUnit.value);
+        v = [editing.food.kcal * m, editing.food.p * m, editing.food.c * m, editing.food.f * m];
+      }
+      document.getElementById("detailKcal").textContent = fmtInt(v[0]);
+      document.getElementById("detailP").textContent = r1(v[1]);
+      document.getElementById("detailC").textContent = r1(v[2]);
+      document.getElementById("detailF").textContent = r1(v[3]);
+    }
+    editAmount.addEventListener("input", editPreview);
+    editUnit.addEventListener("change", function () {
+      if (editUnit.value === editing.unitKind) editAmount.value = String(r1(editing.amount));
+      else editAmount.value = editUnit.value === "serving" ? "1" : (editing.food.servingGrams ? String(r1(editing.food.servingGrams)) : "");
+      editPreview();
+    });
+    editAgain.addEventListener("click", function () {
+      // "Ate another 2": add the logged amount again, in the unit it was logged in.
+      const base = editUnit.value === editing.unitKind ? (Number(editAmount.value) || 0) : editing.amount;
+      editUnit.value = editing.unitKind;
+      editAmount.value = String(Math.round((base + editing.amount) * 100) / 100);
+      editPreview();
+    });
+    editForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      const save = document.getElementById("logEditSave");
+      const body = new FormData(editForm);
+      body.append("csrf_token", csrfToken);
+      save.disabled = true;
+      fetch(editLogUrl.replace("999999999", editing.id), { method: "POST", body: body, headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" })
+        .then(json)
+        .then(function (data) {
+          setRing(data.nutrition_summary);
+          renderMeals(data.nutrition_summary.meal_sections);
+          close("foodDetailSheet");
+          toast(data.message);
+        })
+        .catch(function (err) { toast(err.message, "bad"); })
+        .finally(function () { save.disabled = false; });
     });
 
     // ----- Food picker -----

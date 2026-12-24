@@ -681,6 +681,7 @@ class FoodLogEntry(db.Model):
     quantity_grams = db.Column(db.Float, nullable=True)  # None: servings of unknown weight
     amount = db.Column(db.Float, nullable=True)  # what was entered, e.g. 2 ...
     unit = db.Column(db.String(80), nullable=True)  # ... "sarma". None = grams (all older entries)
+    food = db.relationship("FoodItem", lazy="select")  # read-only convenience; no schema change
     food_name = db.Column(db.String(160), nullable=False)
     calories = db.Column(db.Float, nullable=False, default=0)
     protein = db.Column(db.Float, nullable=False, default=0)
@@ -688,6 +689,15 @@ class FoodLogEntry(db.Model):
     fat = db.Column(db.Float, nullable=False, default=0)
     note = db.Column(db.String(200))
     created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+
+    @property
+    def unit_kind(self):
+        return "serving" if self.unit else "g"
+
+    @property
+    def entered_amount(self):
+        """The number the client typed: servings, or grams (older entries only stored grams)."""
+        return self.amount if self.amount is not None else self.quantity_grams
 
     @property
     def quantity_label(self):
@@ -3060,6 +3070,10 @@ def serialize_food_log(log: FoodLogEntry):
         "food_name": log.display_name,
         "quantity_grams": log.quantity_grams,
         "quantity_label": log.quantity_label,
+        "amount": log.entered_amount,
+        "unit_kind": log.unit_kind,
+        "meal_type": log.meal_type,
+        "food": food_picker_payload(log.food) if log.food else None,
         "calories": log.calories,
         "protein": log.protein,
         "carbs": log.carbs,
@@ -5589,6 +5603,59 @@ def scan_food_label_ajax(client_id):
         "draft": draft,
         "label_found": True,
         "needs_review": not has_any_value,
+    })
+
+
+@app.route("/client/<int:client_id>/nutrition/logs/<int:log_id>/edit", methods=["POST"])
+@login_required
+def edit_food_log_entry(client_id, log_id):
+    """Change how much of a logged food was eaten (e.g. 2 more rice cakes), or its meal."""
+    if not is_admin() and current_client_id() != client_id:
+        return jsonify({"success": False, "error": t("Forbidden")}), 403
+    client = get_or_404(Client, client_id)
+    log_entry = get_or_404(FoodLogEntry, log_id)
+    if log_entry.client_id != client.id:
+        abort(404)
+
+    unit = "serving" if request.form.get("unit") == "serving" else "g"
+    amount, err = parse_positive_float(request.form.get("amount"), "Quantity in grams" if unit == "g" else "Number of servings")
+    if err:
+        return jsonify({"success": False, "error": err}), 400
+
+    old_amount = log_entry.entered_amount
+    if unit == log_entry.unit_kind and old_amount:
+        # Same unit: scale what was logged, so a food edited in the library since then
+        # doesn't quietly change this entry's numbers.
+        ratio = amount / old_amount
+        for key in ("calories", "protein", "carbs", "fat"):
+            setattr(log_entry, key, round((getattr(log_entry, key) or 0) * ratio, 1))
+        if log_entry.quantity_grams is not None:
+            log_entry.quantity_grams = round(log_entry.quantity_grams * ratio, 1)
+    else:
+        food = log_entry.food
+        portion = food.portion(amount, unit) if food else None
+        if not portion:
+            return jsonify({"success": False, "error": t("This food is measured in servings. Choose the serving instead of grams.")}), 400
+        factor, grams = portion
+        for key, column in (("calories", "calories_per_100g"), ("protein", "protein_per_100g"), ("carbs", "carbs_per_100g"), ("fat", "fat_per_100g")):
+            setattr(log_entry, key, round(getattr(food, column) * factor, 1))
+        log_entry.quantity_grams = round(grams, 1) if grams is not None else None
+        log_entry.unit = None if unit == "g" else food.serving_name[:80]
+    log_entry.amount = round(amount, 2)
+    if request.form.get("meal_type"):
+        log_entry.meal_type = normalize_meal_type(request.form.get("meal_type"))
+    db.session.commit()
+
+    food_logs = (
+        FoodLogEntry.query.filter_by(client_id=client.id, logged_for=log_entry.logged_for)
+        .order_by(FoodLogEntry.created_at.desc(), FoodLogEntry.id.desc())
+        .all()
+    )
+    nutrition_summary = build_nutrition_summary(food_logs, client.daily_calorie_target)
+    return jsonify({
+        "success": True,
+        "message": t("Diary entry updated."),
+        "nutrition_summary": nutrition_summary_payload(nutrition_summary),
     })
 
 

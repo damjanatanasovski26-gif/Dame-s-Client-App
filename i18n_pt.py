@@ -604,6 +604,8 @@ PT = {
     "Camera access is blocked. Allow it in your browser settings, or take a photo of the barcode.": "O acesso à câmera está bloqueado. Permita nas configurações do navegador ou tire uma foto do código de barras.",
     "No barcode found in that photo. Try again closer, with the barcode flat and sharp.": "Nenhum código de barras na foto. Tente mais perto, com o código reto e nítido.",
     "Reading the label took too long. Type the values, or try a closer, sharper photo.": "A leitura do rótulo demorou demais. Digite os valores ou tente uma foto mais próxima e nítida.",
+    "Diary entry updated.": "Registro do diário atualizado.",
+    "Ate more? Change the amount, or add the same again.": "Comeu mais? Altere a quantidade ou adicione o mesmo de novo.",
     # Servings
     "Nutrition values are": "Os valores nutricionais são",
     "Per 100 g": "Por 100 g",

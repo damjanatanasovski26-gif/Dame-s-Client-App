@@ -1643,5 +1643,68 @@ class TrainerAppTests(unittest.TestCase):
         self.assertEqual(parse_label_text(text), {"calories": 14.0, "protein": 0.5, "carbs": 0.5, "fat": 1.2})
         self.assertTrue(is_probable_nutrition_label(text))
 
+    # ----- Changing the amount of a logged food -----
+    def _edit_log(self, client_id, log_id, **data):
+        return self.client.post(f"/client/{client_id}/nutrition/logs/{log_id}/edit", data=data, headers={"X-Requested-With": "XMLHttpRequest"})
+
+    def test_logged_servings_can_be_topped_up(self):
+        client_id = self._serving_client()
+        food_id = self._add_food(client_id, name="Rice cake", serving_label="rice cake", serving_grams="8", calories_per_100g="390",
+                                 protein_per_100g="8", carbs_per_100g="80", fat_per_100g="3")
+        self._log(client_id, food_id, "2", "serving")
+        with app.app_context():
+            log = FoodLogEntry.query.filter_by(client_id=client_id).one()
+            self.assertEqual((log.calories, log.quantity_grams), (62.4, 16))
+            log_id = log.id
+        resp = self._edit_log(client_id, log_id, amount="4", unit="serving", meal_type="snack")
+        data = resp.get_json()
+        self.assertTrue(data["success"], resp.data)
+        self.assertEqual(data["nutrition_summary"]["totals"]["calories"], 124.8)
+        with app.app_context():
+            log = db.session.get(FoodLogEntry, log_id)
+            self.assertEqual((log.amount, log.calories, log.quantity_grams, log.meal_type), (4, 124.8, 32, "snack"))
+            self.assertEqual(log.quantity_label, "4 × rice cake (32 g)")
+            self.assertEqual(FoodLogEntry.query.filter_by(client_id=client_id).count(), 1)
+
+    def test_editing_amount_scales_logged_values_not_later_library_edits(self):
+        client_id = self._serving_client()
+        food_id = self._add_food(client_id, name="Oats", calories_per_100g="380", protein_per_100g="13", carbs_per_100g="60", fat_per_100g="7")
+        self._log(client_id, food_id, "50", "g")
+        with app.app_context():
+            log_id = FoodLogEntry.query.filter_by(client_id=client_id).one().id
+            db.session.get(FoodItem, food_id).calories_per_100g = 999  # food changed in the library afterwards
+            db.session.commit()
+        self.assertTrue(self._edit_log(client_id, log_id, amount="75", unit="g").get_json()["success"])
+        with app.app_context():
+            log = db.session.get(FoodLogEntry, log_id)
+            self.assertEqual((log.quantity_grams, log.calories, log.protein, log.amount, log.unit), (75, 285, 9.8, 75, None))
+
+    def test_older_gram_entries_can_be_edited_and_switched_to_servings(self):
+        client_id = self._serving_client()
+        food_id = self._add_food(client_id, name="Bar", serving_label="bar", serving_grams="40", calories_per_100g="400",
+                                 protein_per_100g="20", carbs_per_100g="40", fat_per_100g="15")
+        with app.app_context():  # logged before servings existed: grams only, no amount/unit
+            db.session.add(FoodLogEntry(client_id=client_id, food_id=food_id, quantity_grams=40, food_name="Bar", calories=160, protein=8, carbs=16, fat=6))
+            db.session.commit()
+            log_id = FoodLogEntry.query.filter_by(client_id=client_id).one().id
+        self.assertTrue(self._edit_log(client_id, log_id, amount="80", unit="g").get_json()["success"])
+        self.assertTrue(self._edit_log(client_id, log_id, amount="3", unit="serving").get_json()["success"])
+        with app.app_context():
+            log = db.session.get(FoodLogEntry, log_id)
+            self.assertEqual((log.calories, log.quantity_grams, log.unit, log.amount), (480, 120, "bar", 3))
+
+    def test_cannot_edit_another_clients_diary_entry(self):
+        client_id = self._serving_client()
+        other_id = self._create_client(name="Other")
+        food_id = self._add_food(client_id, name="Apple pie")
+        with app.app_context():
+            db.session.add(FoodLogEntry(client_id=other_id, food_id=food_id, quantity_grams=100, food_name="Apple pie", calories=250))
+            db.session.commit()
+            other_log = FoodLogEntry.query.filter_by(client_id=other_id).one().id
+        self.assertEqual(self._edit_log(other_id, other_log, amount="500", unit="g").status_code, 403)
+        self.assertEqual(self._edit_log(client_id, other_log, amount="500", unit="g").status_code, 404)
+        with app.app_context():
+            self.assertEqual(db.session.get(FoodLogEntry, other_log).calories, 250)
+
 if __name__ == "__main__":
     unittest.main()

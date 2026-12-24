@@ -613,6 +613,8 @@ MK = {
     "Camera access is blocked. Allow it in your browser settings, or take a photo of the barcode.": "Пристапот до камерата е блокиран. Дозволи го во поставките на прелистувачот или фотографирај го баркодот.",
     "No barcode found in that photo. Try again closer, with the barcode flat and sharp.": "Нема баркод на фотографијата. Обиди се поблиску, со рамен и јасен баркод.",
     "Reading the label took too long. Type the values, or try a closer, sharper photo.": "Читањето на етикетата трае предолго. Внеси ги вредностите или пробај со поблиска и појасна фотографија.",
+    "Diary entry updated.": "Запис во дневникот е ажуриран.",
+    "Ate more? Change the amount, or add the same again.": "Изеде повеќе? Промени ја количината или додај уште толку.",
     # Servings
     "Nutrition values are": "Нутритивните вредности се",
     "Per 100 g": "На 100 g",
