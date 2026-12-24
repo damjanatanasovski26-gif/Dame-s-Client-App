@@ -728,6 +728,29 @@ body.ui .ui-composer textarea:focus, body.ui .ui-composer textarea:focus-visible
 }
 body.ui-photoview-open { overflow: hidden; }
 .ui-photosend__preview { display: block; width: 100%; max-height: 52vh; object-fit: contain; border-radius: 16px; background: var(--sand); }
+/* In-app camera for chat photos (Instagram layout) */
+.ui-cam { position: fixed; inset: 0; z-index: 1000; background: #000; color: #fff; overflow: hidden; }
+.ui-cam[hidden] { display: none; }
+.ui-cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ui-cam video.is-mirrored { transform: scaleX(-1); }
+.ui-cam__fill { position: absolute; inset: 0; background: #fff; z-index: 2; }
+.ui-cam__fill[hidden] { display: none; }
+.ui-cam__top, .ui-cam__bottom { position: absolute; left: 0; right: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; }
+.ui-cam__top { top: 0; padding-top: calc(env(safe-area-inset-top) + 12px); padding-bottom: 24px; background: linear-gradient(rgba(0,0,0,.45), transparent); }
+.ui-cam__bottom { bottom: 0; padding-bottom: calc(env(safe-area-inset-bottom) + 28px); padding-top: 32px; background: linear-gradient(transparent, rgba(0,0,0,.45)); }
+.ui-cam__btn { width: 48px; height: 48px; border: 0; border-radius: 50%; background: rgba(0,0,0,.28); color: #fff; display: grid; place-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ui-cam__btn:active { transform: scale(.94); }
+.ui-cam__btn[hidden] { visibility: hidden; display: grid; }
+.ui-cam__spacer { width: 48px; height: 48px; }
+.ui-cam__gallery { border-radius: 14px; border: 2px solid rgba(255,255,255,.9); background: rgba(255,255,255,.12); }
+#chatCamFlash .ui-cam__flash-on { display: none; }
+#chatCamFlash.is-on { color: #FFD43B; }
+#chatCamFlash.is-on .ui-cam__flash-on { display: block; }
+#chatCamFlash.is-on .ui-cam__flash-off { display: none; }
+.ui-cam__shutter { width: 78px; height: 78px; border-radius: 50%; border: 5px solid #fff; background: rgba(255,255,255,.35); cursor: pointer; padding: 0; box-shadow: inset 0 0 0 3px rgba(0,0,0,.15); transition: transform 90ms ease; -webkit-tap-highlight-color: transparent; }
+.ui-cam__shutter:active { transform: scale(.92); background: #fff; }
+.ui-cam__shutter:disabled { opacity: .5; }
+.ui-cam__msg { position: absolute; left: 24px; right: 24px; top: 42%; z-index: 1; margin: 0; text-align: center; font-size: 15px; line-height: 1.45; background: rgba(255,255,255,.1); padding: 14px 16px; border-radius: 16px; }
 
 /* Slim, quiet scrollbars inside the chat */
 .ui-thread__msgs, .ui-inbox__list { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }

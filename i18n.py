@@ -615,6 +615,11 @@ MK = {
     "Reading the label took too long. Type the values, or try a closer, sharper photo.": "Читањето на етикетата трае предолго. Внеси ги вредностите или пробај со поблиска и појасна фотографија.",
     "Diary entry updated.": "Запис во дневникот е ажуриран.",
     # Chat photos and encryption
+    "Camera": "Камера",
+    "Flash": "Блиц",
+    "Choose from gallery": "Избери од галерија",
+    "Switch camera": "Смени камера",
+    "The camera isn't available. Allow camera access for this app, or pick a photo from your gallery.": "Камерата не е достапна. Дозволи пристап до камерата за апликацијата или избери фотографија од галеријата.",
     "Send photo": "Испрати фотографија",
     "They can open it once, then it's deleted. Photos nobody opens are deleted after 7 days.": "Може да се отвори еднаш, а потоа се брише. Неотворените фотографии се бришат по 7 дена.",
     "Photo": "Фотографија",

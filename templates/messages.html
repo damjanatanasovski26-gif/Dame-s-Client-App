@@ -109,6 +109,29 @@
         {{ button(t("Send"), block=True, attrs='id="photoSendGo"') }}
       </div>
     {% endcall %}
+    {# In-app camera, laid out like Instagram: flash top centre; gallery, shutter, flip along the bottom. #}
+    <div class="ui-cam" id="chatCam" role="dialog" aria-modal="true" aria-label="{{ t('Camera') }}" hidden>
+      <video id="chatCamVideo" playsinline muted autoplay></video>
+      <div class="ui-cam__fill" id="chatCamFill" hidden></div>
+      <div class="ui-cam__top">
+        <button type="button" class="ui-cam__btn" id="chatCamClose" aria-label="{{ t('Close') }}"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <button type="button" class="ui-cam__btn" id="chatCamFlash" aria-label="{{ t('Flash') }}" aria-pressed="false">
+          <svg class="ui-cam__flash-on" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
+          <svg class="ui-cam__flash-off" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/><path d="M3 3l18 18" stroke-linecap="round"/></svg>
+        </button>
+        <span class="ui-cam__spacer" aria-hidden="true"></span>
+      </div>
+      <p class="ui-cam__msg" id="chatCamMsg" hidden></p>
+      <div class="ui-cam__bottom">
+        <button type="button" class="ui-cam__btn ui-cam__gallery" id="chatCamGallery" aria-label="{{ t('Choose from gallery') }}">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>
+        </button>
+        <button type="button" class="ui-cam__shutter" id="chatCamShutter" aria-label="{{ t('Take photo') }}"></button>
+        <button type="button" class="ui-cam__btn" id="chatCamFlip" aria-label="{{ t('Switch camera') }}">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 20v-4h-4"/></svg>
+        </button>
+      </div>
+    </div>
     <div class="ui-photoview" id="photoView" role="dialog" aria-modal="true" aria-label="{{ t('Photo') }}" hidden>
       <button type="button" class="ui-photoview__close" id="photoViewClose" aria-label="{{ t('Close') }}"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       <img id="photoViewImg" alt="">
@@ -154,6 +177,7 @@
       "photo_expired": t("Photo · Expired"),
       "photo_sending": t("Sending photo…"),
       "photo_failed": t("Couldn't open the photo. Check your connection."),
+      "cam_unavailable": t("The camera isn't available. Allow camera access for this app, or pick a photo from your gallery."),
     }|tojson }};
     const cameraIcon = {{ icon("camera")|string|tojson }};
     // View-once photo bubbles: the label and whether it can be opened follow its state.
@@ -226,7 +250,11 @@
     }
 
     function poll() {
-      if (!document.body.contains(thread)) { window.clearInterval(window.__chatPoll); return; }
+      if (!document.body.contains(thread)) {
+        window.clearInterval(window.__chatPoll);
+        if (camState.stream) camState.stream.getTracks().forEach(function (t) { t.stop(); });
+        return;
+      }
       if (document.hidden) return;
       fetch(thread.dataset.pollUrl + "?after=" + lastId, { credentials: "same-origin", cache: "no-store", headers: { "X-Requested-With": "XMLHttpRequest" } })
         .then(function (r) { return r.json(); })
@@ -340,18 +368,120 @@
     const sendSheet = document.getElementById("photoSendSheet");
     const sendPreview = document.getElementById("photoSendPreview");
     let pendingPhoto = null;
-    photoBtn.addEventListener("click", function () { if (!sending) photoInput.click(); });
+    function showPreview(photo) {
+      pendingPhoto = photo;
+      const reader = new FileReader();  // a data: URL; the page's security policy blocks blob: images
+      reader.onload = function () { sendPreview.src = reader.result; sendSheet.classList.add("is-open"); };
+      reader.readAsDataURL(photo);
+    }
     photoInput.addEventListener("change", function () {
       const file = photoInput.files && photoInput.files[0];
       photoInput.value = "";  // picking the same photo again still fires
-      if (!file) return;
-      shrinkPhoto(file).then(function (photo) {
-        pendingPhoto = photo;
-        const reader = new FileReader();  // a data: URL; the page's security policy blocks blob: images
-        reader.onload = function () { sendPreview.src = reader.result; sendSheet.classList.add("is-open"); };
-        reader.readAsDataURL(photo);
-      });
+      if (file) shrinkPhoto(file).then(showPreview);
     });
+
+    // ----- In-app camera -----
+    const cam = document.getElementById("chatCam");
+    const camVideo = document.getElementById("chatCamVideo");
+    const camFill = document.getElementById("chatCamFill");
+    const camMsg = document.getElementById("chatCamMsg");
+    const flashBtn = document.getElementById("chatCamFlash");
+    const shutter = document.getElementById("chatCamShutter");
+    const camState = { stream: null, facing: "environment", flash: false, torch: false, session: 0 };
+    const wait = function (ms) { return new Promise(function (r) { window.setTimeout(r, ms); }); };
+
+    function stopStream() {
+      camState.session += 1;  // a camera still starting gives up
+      if (camState.stream) camState.stream.getTracks().forEach(function (t) { t.stop(); });
+      camState.stream = null;
+      camVideo.srcObject = null;
+    }
+    function updateFlash() {
+      // Back camera: the phone's light, where the browser allows it. Front camera: a white screen.
+      const usable = camState.facing === "user" || camState.torch;
+      flashBtn.hidden = !usable;
+      flashBtn.setAttribute("aria-pressed", camState.flash && usable ? "true" : "false");
+      flashBtn.classList.toggle("is-on", camState.flash && usable);
+    }
+    function startCamera() {
+      stopStream();
+      const session = camState.session;
+      camMsg.hidden = true;
+      shutter.disabled = true;
+      navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: camState.facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      }).then(function (stream) {
+        if (session !== camState.session || cam.hidden) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+        camState.stream = stream;
+        camVideo.srcObject = stream;
+        camVideo.classList.toggle("is-mirrored", camState.facing === "user");
+        const track = stream.getVideoTracks()[0];
+        const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+        camState.torch = Boolean(caps.torch);
+        updateFlash();
+        return camVideo.play().catch(function () {}).then(function () { shutter.disabled = false; });
+      }).catch(function () {
+        if (session !== camState.session) return;
+        camMsg.textContent = T.cam_unavailable;
+        camMsg.hidden = false;
+      });
+    }
+    function openCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { photoInput.click(); return; }
+      cam.hidden = false;
+      document.body.classList.add("ui-photoview-open");
+      updateFlash();
+      startCamera();
+    }
+    function closeCamera() {
+      stopStream();
+      camFill.hidden = true;
+      cam.hidden = true;
+      document.body.classList.remove("ui-photoview-open");
+    }
+    function setTorch(on) {
+      const track = camState.stream && camState.stream.getVideoTracks()[0];
+      if (!track || !camState.torch) return Promise.resolve();
+      return track.applyConstraints({ advanced: [{ torch: on }] }).catch(function () {});
+    }
+    function takePhoto() {
+      if (!camState.stream || !camVideo.videoWidth || shutter.disabled) return;
+      shutter.disabled = true;
+      const front = camState.facing === "user";
+      const flash = camState.flash && (front || camState.torch);
+      let lit = Promise.resolve();
+      if (flash && front) { camFill.hidden = false; lit = wait(250); }
+      else if (flash) { lit = setTorch(true).then(function () { return wait(400); }); }
+      lit.then(function () {
+        const w = camVideo.videoWidth, h = camVideo.videoHeight;
+        const scale = Math.min(1, 1600 / Math.max(w, h));
+        const c = document.createElement("canvas");
+        c.width = Math.round(w * scale);
+        c.height = Math.round(h * scale);
+        const ctx = c.getContext("2d");
+        if (front) { ctx.translate(c.width, 0); ctx.scale(-1, 1); }  // as seen on screen
+        ctx.drawImage(camVideo, 0, 0, c.width, c.height);
+        camFill.hidden = true;
+        if (flash && !front) setTorch(false);
+        c.toBlob(function (blob) {
+          closeCamera();
+          if (blob) showPreview(blob);
+        }, "image/jpeg", 0.8);
+      });
+    }
+    photoBtn.addEventListener("click", function () { if (!sending) openCamera(); });
+    document.getElementById("chatCamClose").addEventListener("click", closeCamera);
+    document.getElementById("chatCamGallery").addEventListener("click", function () { closeCamera(); photoInput.click(); });
+    document.getElementById("chatCamFlip").addEventListener("click", function () {
+      camState.facing = camState.facing === "user" ? "environment" : "user";
+      startCamera();
+    });
+    flashBtn.addEventListener("click", function () { camState.flash = !camState.flash; updateFlash(); });
+    shutter.addEventListener("click", takePhoto);
+    // Never leave the camera running in the background or after leaving the chat.
+    document.addEventListener("visibilitychange", function () { if (document.hidden && !cam.hidden) closeCamera(); });
+    window.addEventListener("pagehide", function () { if (!cam.hidden) closeCamera(); });
     document.getElementById("photoSendGo").addEventListener("click", function () {
       sendSheet.classList.remove("is-open");
       sendPreview.removeAttribute("src");

@@ -606,6 +606,11 @@ PT = {
     "Reading the label took too long. Type the values, or try a closer, sharper photo.": "A leitura do rótulo demorou demais. Digite os valores ou tente uma foto mais próxima e nítida.",
     "Diary entry updated.": "Registro do diário atualizado.",
     # Chat photos and encryption
+    "Camera": "Câmera",
+    "Flash": "Flash",
+    "Choose from gallery": "Escolher da galeria",
+    "Switch camera": "Trocar câmera",
+    "The camera isn't available. Allow camera access for this app, or pick a photo from your gallery.": "A câmera não está disponível. Permita o acesso à câmera para este app ou escolha uma foto da galeria.",
     "Send photo": "Enviar foto",
     "They can open it once, then it's deleted. Photos nobody opens are deleted after 7 days.": "Ela pode ser aberta uma vez e depois é apagada. Fotos não abertas são apagadas após 7 dias.",
     "Photo": "Foto",
