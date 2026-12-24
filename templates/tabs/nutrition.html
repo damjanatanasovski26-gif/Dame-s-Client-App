@@ -14,18 +14,29 @@
     <span class="ui-field__label" id="{{ p }}BasisLabel">{{ t("Nutrition values are") }}</span>
     <div class="ui-seg" role="radiogroup" aria-labelledby="{{ p }}BasisLabel">
       <input type="radio" name="nutrition_basis" id="{{ p }}Basis100" value="100g" checked data-basis><label for="{{ p }}Basis100">{{ t("Per 100 g") }}</label>
-      <input type="radio" name="nutrition_basis" id="{{ p }}BasisServing" value="serving" data-basis><label for="{{ p }}BasisServing">{{ t("Per serving") }}</label>
+      <input type="radio" name="nutrition_basis" id="{{ p }}Basis100ml" value="100ml" data-basis><label for="{{ p }}Basis100ml">{{ t("Per 100 ml") }}</label>
+      <input type="radio" name="nutrition_basis" id="{{ p }}BasisServing" value="serving" data-basis><label for="{{ p }}BasisServing">{{ t("Per unit") }}</label>
     </div>
   </div>
   <div class="ui-fields-2">
     <div class="ui-field">
-      <label class="ui-field__label" for="{{ p }}ServingLabel">{{ t("Serving name") }}</label>
-      <input class="ui-input" id="{{ p }}ServingLabel" name="serving_label" maxlength="80" value="{{ draft.get('serving_label', '') }}" placeholder="{{ t('e.g. sarma, slice, plate') }}" data-serving-label>
+      <label class="ui-field__label" for="{{ p }}ServingUnit" data-unit-label>{{ t("Unit") }}</label>
+      <select class="ui-select" id="{{ p }}ServingUnit" name="serving_unit" data-serving-unit>
+        <option value="" data-none>{{ t("None, just weight") }}</option>
+        {% for key, label in (("piece", t("Piece")), ("slice", t("Slice")), ("cup", t("Cup")), ("tbsp", t("Tablespoon (tbsp)")), ("tsp", t("Teaspoon (tsp)")), ("scoop", t("Scoop")), ("serving", t("Serving"))) %}
+          <option value="{{ key }}">{{ label }}</option>
+        {% endfor %}
+        <option value="other">{{ t("Other…") }}</option>
+      </select>
     </div>
-    <div class="ui-field">
-      <label class="ui-field__label" for="{{ p }}ServingGrams">{{ t("Serving weight (g)") }}</label>
+    <div class="ui-field" data-size-field>
+      <label class="ui-field__label" for="{{ p }}ServingGrams" data-size-label>{{ t("Weight of one (g)") }}</label>
       <input class="ui-input" id="{{ p }}ServingGrams" type="number" name="serving_grams" min="0" step="0.1" inputmode="decimal" value="{{ draft.get('serving_grams', '') or '' }}" placeholder="{{ t('Optional') }}" data-serving-grams>
     </div>
+  </div>
+  <div class="ui-field" data-custom-unit hidden>
+    <label class="ui-field__label" for="{{ p }}ServingLabel">{{ t("Unit name") }}</label>
+    <input class="ui-input" id="{{ p }}ServingLabel" name="serving_label" maxlength="80" value="{{ draft.get('serving_label', '') }}" placeholder="{{ t('e.g. sarma, plate, bar') }}" data-serving-label>
   </div>
   <p class="ui-field__hint" data-basis-hint></p>
   <div class="ui-fields-2">
@@ -101,7 +112,7 @@
                   {%- set f = item.food %}
                   data-f-kcal="{{ f.calories_per_100g if f else 0 }}" data-f-protein="{{ f.protein_per_100g if f else 0 }}" data-f-carbs="{{ f.carbs_per_100g if f else 0 }}" data-f-fat="{{ f.fat_per_100g if f else 0 }}"
                   data-f-basis="{{ f.nutrition_basis if f else '100g' }}" data-f-has-serving="{{ 1 if f and f.has_serving else 0 }}"
-                  data-f-serving-label="{{ (f.serving_label or '') if f and f.has_serving else '' }}" data-f-serving-grams="{{ (f.serving_grams or '') if f else '' }}"
+                  data-f-serving-label="{{ f.serving_display if f and f.has_serving else '' }}" data-f-serving-key="{{ (f.serving_label or '') if f and f.has_serving else '' }}" data-f-serving-grams="{{ (f.serving_grams or '') if f else '' }}"
                   aria-label="{{ t('Details') }}: {{ item.display_name }}">
                   <span class="ui-row__main"><span class="ui-row__title">{{ item.display_name }}</span><span class="ui-row__sub">{{ item.quantity_label }}</span></span>
                   <span class="num" style="font-size:16px">{{ item.calories|round|int }} kcal</span>
@@ -157,11 +168,11 @@
           data-food-name="{{ food.name }}" data-brand="{{ food.display_brand or '' }}"
           data-kcal="{{ food.calories_per_100g }}" data-protein="{{ food.protein_per_100g }}" data-carbs="{{ food.carbs_per_100g }}" data-fat="{{ food.fat_per_100g }}"
           data-basis="{{ food.nutrition_basis }}" data-has-serving="{{ 1 if food.has_serving else 0 }}"
-          data-serving-label="{{ (food.serving_label or '') if food.has_serving else '' }}" data-serving-grams="{{ food.serving_grams or '' }}">
+          data-serving-label="{{ food.serving_display if food.has_serving else '' }}" data-serving-key="{{ (food.serving_label or '') if food.has_serving else '' }}" data-serving-grams="{{ food.serving_grams or '' }}">
           <button type="button" class="ui-foodpick" data-food-pick>
             <span class="ui-row__main">
               <span class="ui-row__title">{{ food.name }}{% if food.display_brand %}<span class="ui-muted">, {{ food.display_brand }}</span>{% endif %}</span>
-              <span class="ui-row__sub">{{ food.calories_per_100g|round|int }} kcal · P {{ food.protein_per_100g|round(1) }} · C {{ food.carbs_per_100g|round(1) }} · F {{ food.fat_per_100g|round(1) }} / {% if food.per_serving %}{{ food.serving_label or t("serving") }}{% else %}100 g{% endif %}</span>
+              <span class="ui-row__sub">{{ food.calories_per_100g|round|int }} kcal · P {{ food.protein_per_100g|round(1) }} · C {{ food.carbs_per_100g|round(1) }} · F {{ food.fat_per_100g|round(1) }} / {{ food.basis_display }}</span>
             </span>
             {% if food.client_id %}<span class="ui-pill ui-pill--plain">{{ t("Mine") }}</span>{% endif %}
           </button>
@@ -423,7 +434,13 @@
       "scan_bad_code": t("That doesn't look like a product barcode."),
       "serving": t("serving"),
       "grams_unit": t("grams (g)"),
-      "hint_100g": t("Values for 100 g. Add a serving (name and weight) to also log it by the piece."),
+      "ml_unit": t("milliliters (ml)"),
+      "optional": t("Optional"),
+      "units": {"cup": t("cup"), "tbsp": t("tbsp"), "tsp": t("tsp")},
+      "hint_100ml": t("Values for 100 ml. Log it in ml, cups, tablespoons or teaspoons."),
+      "weight_of_one": t("Weight of one (g)"),
+      "size_of_one": t("Size of one (ml)"),
+      "hint_100g": t("Values for 100 g. Pick a unit and its weight to also log it by the piece, slice or spoon."),
       "hint_serving": t("Values for one {serving}. Add its weight if you know it, to also log it in grams."),
     }|tojson }};
     const csrfToken = {{ csrf_token()|tojson }};
@@ -531,7 +548,7 @@
           const fd = item.food || {};
           Object.assign(detail.dataset, {
             fKcal: fd.kcal || 0, fProtein: fd.protein || 0, fCarbs: fd.carbs || 0, fFat: fd.fat || 0, fBasis: fd.basis || "100g",
-            fHasServing: fd.has_serving ? "1" : "0", fServingLabel: fd.has_serving ? (fd.serving_label || "") : "", fServingGrams: fd.serving_grams || "",
+            fHasServing: fd.has_serving ? "1" : "0", fServingLabel: fd.has_serving ? (fd.serving_label || "") : "", fServingKey: fd.serving_key || "", fServingGrams: fd.serving_grams || "",
           });
           const main = document.createElement("span");
           main.className = "ui-row__main";
@@ -620,12 +637,13 @@
     let editing = null;
 
     function qtyText(amount, unitKind, food) {
-      return unitKind === "g" ? r1(amount) + " g" : r1(amount) + " × " + (food.servingLabel || T.serving);
+      if (unitKind === "g" || unitKind === "ml") return r1(amount) + " " + unitKind;
+      return r1(amount) + " × " + (VOLUME_ML[unitKind] ? T.units[unitKind] : (food.servingLabel || T.serving));
     }
     function startLogEdit(d) {
       const food = foodFromData({
         kcal: d.fKcal, protein: d.fProtein, carbs: d.fCarbs, fat: d.fFat, basis: d.fBasis,
-        hasServing: d.fHasServing, servingLabel: d.fServingLabel, servingGrams: d.fServingGrams,
+        hasServing: d.fHasServing, servingLabel: d.fServingLabel, servingKey: d.fServingKey, servingGrams: d.fServingGrams,
       });
       editing = {
         id: d.logId, amount: Number(d.amount) || 0, unitKind: d.unitKind || "g", food: food,
@@ -635,7 +653,7 @@
       fillUnits(editUnit, food);
       if (!Array.from(editUnit.options).some(function (o) { return o.value === editing.unitKind; })) {
         // The food was changed in the library since; keep the unit this entry was logged in.
-        editUnit.add(new Option(editing.unitKind === "g" ? T.grams_unit : servingText(food), editing.unitKind));
+        editUnit.add(new Option(unitText(food, editing.unitKind), editing.unitKind));
       }
       editUnit.value = editing.unitKind;
       editAmount.value = editing.amount ? String(r1(editing.amount)) : "";
@@ -663,7 +681,7 @@
     editAmount.addEventListener("input", editPreview);
     editUnit.addEventListener("change", function () {
       if (editUnit.value === editing.unitKind) editAmount.value = String(r1(editing.amount));
-      else editAmount.value = editUnit.value === "serving" ? "1" : (editing.food.servingGrams ? String(r1(editing.food.servingGrams)) : "");
+      else editAmount.value = startAmount(editing.food, editUnit.value);
       editPreview();
     });
     editAgain.addEventListener("click", function () {
@@ -738,29 +756,56 @@
 
     // ----- Amount + log -----
     // ----- Units: same rules as FoodItem.portion() on the server -----
-    function canUseGrams(food) { return food.basis !== "serving" || Boolean(food.servingGrams); }
+    const VOLUME_ML = { cup: 240, tbsp: 15, tsp: 5 };
+    function canUseGrams(food) { return food.basis === "100g" || (food.basis === "serving" && Boolean(food.servingGrams)); }
+    function volumeUnits(food) {
+      if (food.basis !== "100ml") return [];
+      return Object.keys(VOLUME_ML).filter(function (u) { return !(food.hasServing && food.servingKey === u); });
+    }
+    // The unit a food is logged in by default: its own measure (g, ml), or the piece for per-unit foods.
+    function defaultUnit(food) { return food.basis === "100ml" ? "ml" : (food.basis === "serving" ? "serving" : "g"); }
     function servingText(food) {
       const name = food.servingLabel || T.serving;
-      return food.servingGrams ? name + " (" + r1(food.servingGrams) + " g)" : name;
+      return food.servingGrams ? name + " (" + r1(food.servingGrams) + (food.basis === "100ml" ? " ml)" : " g)") : name;
+    }
+    function unitText(food, unit) {
+      if (unit === "g") return T.grams_unit;
+      if (unit === "ml") return T.ml_unit;
+      if (VOLUME_ML[unit]) return T.units[unit] + " (" + VOLUME_ML[unit] + " ml)";
+      return servingText(food);
+    }
+    function foodUnits(food) {
+      const units = [];
+      if (food.basis === "serving") units.push("serving");
+      if (canUseGrams(food)) units.push("g");
+      if (food.basis === "100ml") units.push("ml");
+      if (food.basis !== "serving" && food.hasServing) units.push("serving");
+      return units.concat(volumeUnits(food));
     }
     function fillUnits(select, food) {
       const current = select.value;
       select.textContent = "";
-      if (canUseGrams(food)) select.add(new Option(T.grams_unit, "g"));
-      if (food.hasServing) select.add(new Option(servingText(food), "serving"));
+      foodUnits(food).forEach(function (u) { select.add(new Option(unitText(food, u), u)); });
       if (Array.from(select.options).some(function (o) { return o.value === current; })) select.value = current;
     }
     function multiplier(food, amount, unit) {
       if (!(amount > 0)) return 0;
-      if (unit === "g") return food.basis === "serving" ? (food.servingGrams ? amount / food.servingGrams : 0) : amount / 100;
+      if (unit === "g") return food.basis === "100g" ? amount / 100 : (food.basis === "serving" && food.servingGrams ? amount / food.servingGrams : 0);
+      if (unit === "ml") return food.basis === "100ml" ? amount / 100 : 0;
+      if (VOLUME_ML[unit]) return food.basis === "100ml" ? amount * VOLUME_ML[unit] / 100 : 0;
       if (!food.hasServing) return 0;
       return food.basis === "serving" ? amount : amount * (food.servingGrams || 0) / 100;
+    }
+    // A sensible starting amount when switching unit.
+    function startAmount(food, unit) {
+      if (unit === "g" || unit === "ml") return food.servingGrams ? String(r1(food.servingGrams)) : "100";
+      return "1";
     }
     const foodFromData = function (d) {
       return {
         id: d.id, name: d.name, kcal: Number(d.kcal), p: Number(d.protein), c: Number(d.carbs), f: Number(d.fat),
         basis: d.basis || "100g", hasServing: d.hasServing === true || d.hasServing === "1",
-        servingLabel: d.servingLabel || "", servingGrams: Number(d.servingGrams) || 0,
+        servingLabel: d.servingLabel || "", servingKey: d.servingKey || "", servingGrams: Number(d.servingGrams) || 0,
       };
     };
 
@@ -776,9 +821,8 @@
     }
     grams.addEventListener("input", preview);
     logUnit.addEventListener("change", function () {
-      // Switching to servings: start at 1; back to grams: one serving's weight is a good guess.
-      if (logUnit.value === "serving") grams.value = "1";
-      else grams.value = selected && selected.servingGrams ? String(r1(selected.servingGrams)) : "";
+      // Switching to pieces/spoons: start at 1; back to grams or ml: one unit's size is a good guess.
+      if (selected) grams.value = startAmount(selected, logUnit.value);
       preview();
     });
     rows.forEach(function (row) {
@@ -790,7 +834,7 @@
         form.elements.name.value = row.dataset.foodName;
         form.elements.brand.value = row.dataset.brand;
         setBasis(form, row.dataset.basis || "100g");
-        form.elements.serving_label.value = row.dataset.servingLabel;
+        setServing(form, row.dataset.servingKey);
         form.elements.serving_grams.value = row.dataset.servingGrams;
         basisHint(form);
         form.elements.calories_per_100g.value = row.dataset.kcal;
@@ -813,8 +857,8 @@
       document.getElementById("logMeal").value = activeMeal;
       logUnit.value = "";
       fillUnits(logUnit, food);
-      logUnit.value = canUseGrams(food) ? "g" : "serving"; // grams first, unless the food has no weight
-      grams.value = logUnit.value === "serving" ? "1" : "";
+      logUnit.value = defaultUnit(food);  // grams / ml, or 1 piece for per-unit foods
+      grams.value = logUnit.value === "g" || logUnit.value === "ml" ? "" : "1";
       preview();
       open("foodAmountSheet");
       window.setTimeout(function () { grams.focus(); }, 250);
@@ -842,29 +886,53 @@
     function setBasis(form, basis) {
       form.querySelectorAll("[data-basis]").forEach(function (r) { r.checked = r.value === basis; });
     }
+    // The food form's unit: a dropdown (piece, slice, cup, tbsp ...) or "Other…" with the client's own word.
+    function setServing(form, key) {
+      const select = form.elements.serving_unit;
+      const known = Array.from(select.options).some(function (o) { return o.value === key && key !== "other"; });
+      select.value = known ? key : (key ? "other" : "");
+      form.elements.serving_label.value = known ? "" : (key || "");
+    }
     function formFood(form) {
       const basis = form.querySelector("[data-basis]:checked").value;
       const grams = Number(form.elements.serving_grams.value) || 0;
-      return { basis: basis, servingLabel: form.elements.serving_label.value.trim(), servingGrams: grams, hasServing: basis === "serving" || grams > 0 };
+      const choice = form.elements.serving_unit.value;
+      const key = choice === "other" ? form.elements.serving_label.value.trim() : choice;
+      const option = form.elements.serving_unit.selectedOptions[0];
+      const label = choice === "other" ? key : (choice ? (T.units[choice] || option.textContent.trim().toLowerCase()) : "");
+      const size = grams || (basis === "100ml" && VOLUME_ML[key]) || 0;
+      return { basis: basis, servingKey: key, servingLabel: label, servingGrams: size, hasServing: basis === "serving" || (Boolean(key) && size > 0) };
     }
     function basisHint(form) {
+      const basis = form.querySelector("[data-basis]:checked").value;
+      const select = form.elements.serving_unit;
+      // Per unit always has a unit; weight-only only makes sense per 100 g / 100 ml.
+      select.querySelector("[data-none]").hidden = basis === "serving";
+      if (basis === "serving" && !select.value) select.value = "piece";
+      form.querySelector("[data-custom-unit]").hidden = select.value !== "other";
+      form.querySelector("[data-size-field]").hidden = !select.value;
+      form.querySelector("[data-size-label]").textContent = basis === "100ml" ? T.size_of_one : T.weight_of_one;
       const food = formFood(form);
+      const grams = form.elements.serving_grams;
+      grams.placeholder = basis === "100ml" && VOLUME_ML[food.servingKey] ? String(VOLUME_ML[food.servingKey]) : (basis === "serving" ? T.optional : "");
+      grams.required = basis !== "serving" && Boolean(select.value) && !(basis === "100ml" && VOLUME_ML[food.servingKey]);
       const hint = form.querySelector("[data-basis-hint]");
-      hint.textContent = food.basis === "serving" ? T.hint_serving.replace("{serving}", food.servingLabel || T.serving) : T.hint_100g;
+      hint.textContent = basis === "serving" ? T.hint_serving.replace("{serving}", food.servingLabel || T.serving) : (basis === "100ml" ? T.hint_100ml : T.hint_100g);
       if (form === review) fillUnits(reviewUnit, food);
     }
     [review, document.getElementById("foodEditForm")].forEach(function (form) {
       form.addEventListener("input", function (e) { if (e.target.matches("[data-basis], [data-serving-label], [data-serving-grams]")) basisHint(form); });
-      form.addEventListener("change", function (e) { if (e.target.matches("[data-basis]")) basisHint(form); });
+      form.addEventListener("change", function (e) { if (e.target.matches("[data-basis], [data-serving-unit]")) basisHint(form); });
     });
     function fillReview(draft, mode) {
-      ["name", "brand", "serving_label", "serving_grams", "barcode", "calories_per_100g", "protein_per_100g", "carbs_per_100g", "fat_per_100g"].forEach(function (k) {
+      ["name", "brand", "serving_grams", "barcode", "calories_per_100g", "protein_per_100g", "carbs_per_100g", "fat_per_100g"].forEach(function (k) {
         if (review.elements[k]) review.elements[k].value = draft[k] || "";
       });
       setBasis(review, draft.nutrition_basis || "100g");
+      setServing(review, draft.serving_label || "");
       reviewUnit.value = "";
       basisHint(review);
-      reviewUnit.value = canUseGrams(formFood(review)) ? "g" : "serving";
+      reviewUnit.value = defaultUnit(formFood(review));
       document.getElementById("reviewMeal").value = activeMeal;
       document.getElementById("foodReviewSheet-title").textContent = mode === "manual" ? T.custom_title : (mode === "missing" ? T.none_found : (mode === "barcode" ? T.barcode_title : T.scan_title));
       document.getElementById("reviewHint").textContent = mode === "scan" ? T.scan_hint : T.manual_hint;
@@ -974,7 +1042,7 @@
             const f = data.food; // server names (protein, has_serving...) -> the shape selectFood() expects
             selectFood(foodFromData({
               id: f.id, name: f.name, kcal: f.kcal, protein: f.protein, carbs: f.carbs, fat: f.fat,
-              basis: f.basis, hasServing: f.has_serving, servingLabel: f.serving_label, servingGrams: f.serving_grams,
+              basis: f.basis, hasServing: f.has_serving, servingLabel: f.serving_label, servingKey: f.serving_key, servingGrams: f.serving_grams,
             }));
           } else {
             fillReview(data.draft || { barcode: code }, "barcode");
@@ -1066,6 +1134,6 @@
     basisHint(review);
     filter();
     {% if not client.daily_calorie_target and not is_admin %}open("targetSheet");{% endif %}
-    {% if draft.get('ocr_text') or draft.get('name') %}open("foodReviewSheet");{% endif %}
+    {% if open_label_review %}open("foodReviewSheet");{% endif %}
   })();
 </script>

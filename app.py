@@ -608,6 +608,37 @@ class ClientGoal(db.Model):
     note = db.Column(db.String(300))
 
 
+# Units a food can be counted in besides grams. The key is stored (FoodItem.serving_label,
+# FoodLogEntry.unit) and translated for display; anything else is the client's own word ("sarma").
+SERVING_UNITS = {
+    "piece": "piece", "slice": "slice", "cup": "cup", "tbsp": "tbsp", "tsp": "tsp",
+    "scoop": "scoop", "serving": "serving",
+}
+SERVING_UNIT_ALIASES = {
+    "pieces": "piece", "pcs": "piece", "pc": "piece", "slices": "slice", "cups": "cup",
+    "tablespoon": "tbsp", "tablespoons": "tbsp", "teaspoon": "tsp", "teaspoons": "tsp",
+    "scoops": "scoop", "servings": "serving", "portion": "serving",
+}
+# Kitchen measures in ml: a food whose values are per 100 ml can always be logged in these.
+VOLUME_UNITS_ML = {"cup": 240, "tbsp": 15, "tsp": 5}
+FOOD_BASES = ("100g", "100ml", "serving")
+
+
+def unit_display(name: str | None) -> str:
+    """'tbsp' -> translated 'tbsp'; the client's own words stay as they are."""
+    if not name:
+        return t("serving")
+    return t(SERVING_UNITS[name]) if name in SERVING_UNITS else name
+
+
+def normalize_serving_label(text: str | None):
+    """'1 slice' / 'Tablespoon' / '1x sarma' -> 'slice' / 'tbsp' / 'sarma'."""
+    text = re.sub(r"^\s*1\s*[x×]?\s+", "", (text or "").strip()).strip()
+    key = text.lower()
+    key = SERVING_UNIT_ALIASES.get(key, key)
+    return key if key in SERVING_UNITS else (text[:80] or None)
+
+
 def fmt_amount(value) -> str:
     """1.0 -> '1', 1.25 -> '1.3', 250.0 -> '250'."""
     if value is None:
@@ -616,11 +647,13 @@ def fmt_amount(value) -> str:
 
 
 class FoodItem(db.Model):
-    """Nutrition is stored per nutrition_basis: per 100 g ("100g") or per one serving ("serving").
+    """Nutrition is stored per nutrition_basis: per 100 g ("100g"), per 100 ml ("100ml")
+    or per one unit ("serving": one piece, slice, tbsp, sarma ... named by serving_label).
 
-    The column names say per_100g because that was the only basis once; for a "serving"
-    food they hold the values of one serving_label (e.g. one sarma). Use portion() to
-    turn an amount into a multiplier instead of dividing by 100 by hand.
+    The column names say per_100g because that was the only basis once; for the other bases
+    they hold the values per 100 ml or per unit. serving_grams is the size of one unit: grams,
+    or ml for a "100ml" food. Use portion() to turn an amount into a multiplier instead of
+    dividing by 100 by hand.
     """
     id = db.Column(db.Integer, primary_key=True)
     client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=True, index=True)
@@ -656,34 +689,65 @@ class FoodItem(db.Model):
         return self.nutrition_basis == "serving"
 
     @property
+    def per_ml(self):
+        return self.nutrition_basis == "100ml"
+
+    @property
     def has_serving(self):
         # Older rows carry labels like "100g" or "Scanned from label" with no weight: not a serving.
         return self.per_serving or bool(self.serving_grams)
 
     @property
     def serving_name(self):
-        """What one serving is called: the client's own word, or "serving"."""
+        """What one unit is called: a unit key ("slice"), the client's own word, or "serving"."""
         return (self.serving_label or "").strip() or "serving"
 
-    def portion(self, amount: float, unit: str):
-        """(multiplier for the stored values, grams or None) for amount x unit, or None if impossible.
+    @property
+    def serving_display(self):
+        return unit_display(self.serving_name)
 
-        unit is "g" or "serving".
+    @property
+    def basis_display(self):
+        return {"100g": "100 g", "100ml": "100 ml"}.get(self.nutrition_basis) or self.serving_display
+
+    def volume_units(self):
+        """Kitchen measures offered for a per-100-ml food (its own unit wins over the standard size)."""
+        if not self.per_ml:
+            return []
+        return [u for u in VOLUME_UNITS_ML if not (self.has_serving and self.serving_name == u)]
+
+    def portion(self, amount: float, unit: str):
+        """(multiplier for the stored values, grams/ml or None) for amount x unit, or None if impossible.
+
+        unit is "g", "ml", "serving" (the food's own unit) or a kitchen measure ("cup", "tbsp", "tsp").
         """
         if amount is None or amount <= 0:
             return None
         if unit == "g":
-            if not self.per_serving:
+            if self.nutrition_basis == "100g":
                 return amount / 100, amount
-            if self.serving_grams:
+            if self.per_serving and self.serving_grams:
                 return amount / self.serving_grams, amount
-            return None  # per-serving food of unknown weight: grams mean nothing
+            return None  # per-unit food of unknown weight, or a liquid: grams mean nothing
+        if unit == "ml":
+            return (amount / 100, amount) if self.per_ml else None
         if unit == "serving" and self.has_serving:
-            grams = amount * self.serving_grams if self.serving_grams else None
+            size = amount * self.serving_grams if self.serving_grams else None
             if self.per_serving:
-                return amount, grams
-            return grams / 100, grams
+                return amount, size
+            return size / 100, size
+        if unit in self.volume_units():
+            ml = amount * VOLUME_UNITS_ML[unit]
+            return ml / 100, ml
         return None
+
+    def stored_unit(self, unit: str):
+        """What a diary entry keeps as its unit: None for grams, else 'ml', a measure or this food's unit."""
+        if unit == "g":
+            return None
+        if unit == "serving":
+            return self.serving_name[:80]
+        return unit
 
 
 class FoodLogEntry(db.Model):
@@ -706,7 +770,15 @@ class FoodLogEntry(db.Model):
 
     @property
     def unit_kind(self):
-        return "serving" if self.unit else "g"
+        """The unit as the log forms name it: "g", "ml", "serving" (the food's own unit) or "cup"/"tbsp"/"tsp"."""
+        if not self.unit:
+            return "g"
+        if self.unit == "ml":
+            return "ml"
+        food = self.food
+        if food is not None and food.per_ml and self.unit in VOLUME_UNITS_ML and self.unit in food.volume_units():
+            return self.unit
+        return "serving"
 
     @property
     def entered_amount(self):
@@ -715,12 +787,18 @@ class FoodLogEntry(db.Model):
 
     @property
     def quantity_label(self):
-        """'250 g', '2 × sarma' or '2 × sarma (360 g)'."""
+        """'250 g', '200 ml', '2 × sarma', '2 × slice (60 g)' or '1 × cup (240 ml)'."""
         if not self.unit:
             return f"{fmt_amount(self.quantity_grams)} g"
-        unit = t(self.unit) if self.unit == "serving" else self.unit
-        label = f"{fmt_amount(self.amount)} × {unit}"
-        return f"{label} ({fmt_amount(self.quantity_grams)} g)" if self.quantity_grams else label
+        if self.unit == "ml":
+            return f"{fmt_amount(self.amount)} ml"
+        label = f"{fmt_amount(self.amount)} × {unit_display(self.unit)}"
+        if not self.quantity_grams:
+            return label
+        food = self.food
+        per_ml = food.per_ml if food is not None else self.unit in VOLUME_UNITS_ML
+        size_unit = "ml" if per_ml else "g"
+        return f"{label} ({fmt_amount(self.quantity_grams)} {size_unit})"
 
     @property
     def display_name(self):
@@ -1452,8 +1530,10 @@ def parse_positive_float(value, label: str, *, allow_zero: bool = False):
     return parsed, None
 
 
-def nutrition_redirect(client_id: int, *, msg: str | None = None, err: str | None = None, logged_for: date | None = None, anchor: str | None = None):
+def nutrition_redirect(client_id: int, *, msg: str | None = None, err: str | None = None, logged_for: date | None = None, anchor: str | None = None, review: bool = False):
     params = {"client_id": client_id, "tab": "nutrition"}
+    if review:
+        params["review"] = "1"  # open the custom food form with the scanned label, this once
     if msg:
         params["msg"] = msg
     if err:
@@ -1492,6 +1572,14 @@ def set_nutrition_label_draft(client_id: int, draft: dict | None):
 
 def get_nutrition_label_draft(client_id: int):
     return session.get(nutrition_label_draft_session_key(client_id), {})
+
+
+def pop_nutrition_label_draft(client_id: int):
+    """A scanned label is shown once, then forgotten: closing the form must not bring it back on every visit."""
+    draft = session.pop(nutrition_label_draft_session_key(client_id), None)
+    if draft is not None:
+        session.modified = True
+    return draft or {}
 
 
 def food_is_logged(food_id: int) -> bool:
@@ -1935,7 +2023,8 @@ def food_picker_payload(food: FoodItem):
         "carbs": food.carbs_per_100g,
         "fat": food.fat_per_100g,
         "basis": food.nutrition_basis,
-        "serving_label": t(food.serving_name) if food.serving_name == "serving" else food.serving_name,
+        "serving_label": food.serving_display,
+        "serving_key": food.serving_label or "",
         "serving_grams": food.serving_grams,
         "has_serving": food.has_serving,
     }
@@ -4538,7 +4627,8 @@ def client_profile(client_id):
     macro_targets = nutrition_targets(client)
     nutrition_summary = build_nutrition_summary(food_logs, macro_targets)
     nutrition_search_results = get_nutrition_search_results(client.id)
-    nutrition_label_draft = get_nutrition_label_draft(client.id)
+    nutrition_label_draft = pop_nutrition_label_draft(client.id) if tab == "nutrition" else {}
+    open_label_review = bool(nutrition_label_draft) and request.args.get("review") == "1"
     strength_entries = (
         StrengthLogEntry.query.filter_by(client_id=client.id)
         .order_by(StrengthLogEntry.logged_at.asc(), StrengthLogEntry.id.asc())
@@ -4657,6 +4747,7 @@ def client_profile(client_id):
         macro_targets=macro_targets,
         nutrition_search_results=nutrition_search_results,
         nutrition_label_draft=nutrition_label_draft,
+        open_label_review=open_label_review,
         label_scan_enabled=label_scan_enabled(),
         label_scan_provider=label_scan_provider_label(),
         strength_summary=strength_summary,
@@ -5381,13 +5472,16 @@ def parse_food_form(form):
     name = (form.get("name") or "").strip()
     if not name:
         return None, "Food name is required."
-    basis = "serving" if form.get("nutrition_basis") == "serving" else "100g"
-    per = "per serving" if basis == "serving" else "per 100g"
+    basis = form.get("nutrition_basis") if form.get("nutrition_basis") in FOOD_BASES else "100g"
+    per = {"serving": "per serving", "100ml": "per 100ml"}.get(basis, "per 100g")
+    # The unit comes from the dropdown (serving_unit); "other" (or an older form) sends the word typed.
+    unit_choice = (form.get("serving_unit") or "").strip()
+    label_text = unit_choice if unit_choice in SERVING_UNITS else (form.get("serving_label") if unit_choice in ("", "other") else "")
     values = {
         "name": name[:120],
         "brand": (form.get("brand") or "").strip()[:120] or None,
         "nutrition_basis": basis,
-        "serving_label": (form.get("serving_label") or "").strip()[:80] or None,
+        "serving_label": normalize_serving_label(label_text),
         "serving_grams": None,
     }
     for key, label, allow_zero in (
@@ -5400,17 +5494,21 @@ def parse_food_form(form):
         if err:
             return None, err
         values[key] = round(value, 1)
-    if values["serving_label"]:
-        # People type "1 sarma" or "1x slice"; the diary adds the count itself ("2 × sarma").
-        values["serving_label"] = re.sub(r"^\s*1\s*[x×]?\s+", "", values["serving_label"]).strip() or None
     if (form.get("serving_grams") or "").strip():
         grams, err = parse_positive_float(form.get("serving_grams"), "Serving weight")
         if err:
             return None, err
         values["serving_grams"] = round(grams, 1)
+    elif basis == "100ml" and values["serving_label"] in VOLUME_UNITS_ML:
+        values["serving_grams"] = VOLUME_UNITS_ML[values["serving_label"]]  # a cup is 240 ml
+    elif basis == "100ml" and values["serving_label"]:
+        return None, t("Add how many ml one {unit} is, or switch to Per unit.", unit=unit_display(values["serving_label"]))
     elif basis == "100g" and values["serving_label"]:
-        return None, t("Add the serving weight in grams, or switch to Per serving.")
+        return None, t("Add how many grams one {unit} weighs, or switch to Per unit.", unit=unit_display(values["serving_label"]))
     return values, None
+
+
+LOG_UNITS = ("g", "ml", "serving", *VOLUME_UNITS_ML)
 
 
 def build_food_log_entry(client_id: int, food: FoodItem, logged_for: date, form, prefix: str = ""):
@@ -5419,16 +5517,16 @@ def build_food_log_entry(client_id: int, food: FoodItem, logged_for: date, form,
     Form fields: {prefix}amount and {prefix}unit ("g" or "serving"). Older forms send
     {prefix}quantity_grams instead, which means grams.
     """
-    unit = "serving" if form.get(f"{prefix}unit") == "serving" else "g"
+    unit = form.get(f"{prefix}unit") if form.get(f"{prefix}unit") in LOG_UNITS else "g"
     raw = form.get(f"{prefix}amount")
     if raw in (None, ""):
         raw = form.get(f"{prefix}quantity_grams")
-    amount, err = parse_positive_float(raw, "Quantity in grams" if unit == "g" else "Number of servings")
+    amount, err = parse_positive_float(raw, "Quantity in grams" if unit == "g" else "Amount")
     if err:
         return None, err
     portion = food.portion(amount, unit)
     if not portion:
-        return None, t("This food is measured in servings. Choose the serving instead of grams.")
+        return None, t("This food can't be measured that way. Choose one of its units.")
     factor, grams = portion
     return FoodLogEntry(
         client_id=client_id,
@@ -5437,7 +5535,7 @@ def build_food_log_entry(client_id: int, food: FoodItem, logged_for: date, form,
         meal_type=normalize_meal_type(form.get(f"{prefix}meal_type")),
         quantity_grams=round(grams, 1) if grams is not None else None,
         amount=round(amount, 2),
-        unit=None if unit == "g" else food.serving_name[:80],
+        unit=food.stored_unit(unit),
         food_name=food.display_label[:160],
         calories=round(food.calories_per_100g * factor, 1),
         protein=round(food.protein_per_100g * factor, 1),
@@ -5815,14 +5913,15 @@ def scan_food_label(client_id):
             err="No nutrition label found. Enter the macros manually below.",
             logged_for=logged_for,
             anchor="customFoodForm",
+            review=True,
         )
 
     draft = build_nutrition_label_draft(label_name, brand, parsed, text)
     set_nutrition_label_draft(client.id, draft)
 
     if parsed["calories"] is None and parsed["protein"] is None and parsed["carbs"] is None and parsed["fat"] is None:
-        return nutrition_redirect(client.id, err="Could not read the label cleanly. Review the manual form below and fill in the missing values.", logged_for=logged_for)
-    return nutrition_redirect(client.id, msg="Label scanned. Review the custom food form below and save the values.", logged_for=logged_for, anchor="customFoodForm")
+        return nutrition_redirect(client.id, err="Could not read the label cleanly. Review the manual form below and fill in the missing values.", logged_for=logged_for, review=True)
+    return nutrition_redirect(client.id, msg="Label scanned. Review the custom food form below and save the values.", logged_for=logged_for, anchor="customFoodForm", review=True)
 
 
 @app.route("/client/<int:client_id>/nutrition/scan-label-ajax", methods=["POST"])
@@ -5869,7 +5968,6 @@ def scan_food_label_ajax(client_id):
 
     if not is_probable_nutrition_label(text, parsed):
         draft = build_manual_food_draft(label_name, brand, text)
-        set_nutrition_label_draft(client.id, draft)
         return jsonify({
             "success": True,
             "message": t("No nutrition label found. Enter the macros manually."),
@@ -5879,7 +5977,6 @@ def scan_food_label_ajax(client_id):
         })
 
     draft = build_nutrition_label_draft(label_name, brand, parsed, text)
-    set_nutrition_label_draft(client.id, draft)
     has_any_value = any(parsed[key] is not None for key in ("calories", "protein", "carbs", "fat"))
     return jsonify({
         "success": True,
@@ -5901,8 +5998,8 @@ def edit_food_log_entry(client_id, log_id):
     if log_entry.client_id != client.id:
         abort(404)
 
-    unit = "serving" if request.form.get("unit") == "serving" else "g"
-    amount, err = parse_positive_float(request.form.get("amount"), "Quantity in grams" if unit == "g" else "Number of servings")
+    unit = request.form.get("unit") if request.form.get("unit") in LOG_UNITS else "g"
+    amount, err = parse_positive_float(request.form.get("amount"), "Quantity in grams" if unit == "g" else "Amount")
     if err:
         return jsonify({"success": False, "error": err}), 400
 
@@ -5919,12 +6016,12 @@ def edit_food_log_entry(client_id, log_id):
         food = log_entry.food
         portion = food.portion(amount, unit) if food else None
         if not portion:
-            return jsonify({"success": False, "error": t("This food is measured in servings. Choose the serving instead of grams.")}), 400
+            return jsonify({"success": False, "error": t("This food can't be measured that way. Choose one of its units.")}), 400
         factor, grams = portion
         for key, column in (("calories", "calories_per_100g"), ("protein", "protein_per_100g"), ("carbs", "carbs_per_100g"), ("fat", "fat_per_100g")):
             setattr(log_entry, key, round(getattr(food, column) * factor, 1))
         log_entry.quantity_grams = round(grams, 1) if grams is not None else None
-        log_entry.unit = None if unit == "g" else food.serving_name[:80]
+        log_entry.unit = food.stored_unit(unit)
     log_entry.amount = round(amount, 2)
     if request.form.get("meal_type"):
         log_entry.meal_type = normalize_meal_type(request.form.get("meal_type"))

@@ -1957,5 +1957,112 @@ class TrainerAppTests(unittest.TestCase):
         with app.app_context():
             self.assertEqual((ChatPhoto.query.count(), Message.query.count()), (0, 0))
 
+    # ----- A scanned label must not reopen the custom food form on every visit -----
+    def test_leftover_label_draft_does_not_reopen_the_custom_food_form(self):
+        client_id = self._coach_with_client()
+        with self.client.session_transaction() as sess:
+            sess[f"nutrition_label_draft_{client_id}"] = {"name": "Old scan", "ocr_text": "Energy 100 kcal", "calories_per_100g": "100"}
+        page = self.client.get(f"/client/{client_id}?tab=nutrition").data.replace(b"\r\n", b"\n")
+        # The page's last lines of script: nothing opens the custom food form on load.
+        self.assertRegex(page, rb"filter\(\);\n\s*\n\s*\n\s*\}\)\(\);")
+        self.client.get(f"/client/{client_id}?tab=nutrition")  # and it stays closed
+        with self.client.session_transaction() as sess:
+            self.assertNotIn(f"nutrition_label_draft_{client_id}", sess)
+
+    @patch("app.label_scan_enabled", return_value=True)
+    @patch("app.scan_label_file_text", return_value="Nutrition facts per 100 g\nEnergy 250 kcal\nProtein 10 g\nCarbohydrate 30 g\nFat 9 g")
+    def test_in_app_label_scan_keeps_no_draft_in_the_session(self, _ocr_mock, _enabled_mock):
+        client_id = self._coach_with_client()
+        png = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+               b"\x00\x00\x00\x0cIDATx\x9cc\xf8\xff\xff?\x00\x05\xfe\x02\xfeA\xa5\x1d\xb6\x00\x00\x00\x00IEND\xaeB`\x82")
+        resp = self.client.post(f"/client/{client_id}/nutrition/scan-label-ajax",
+                                data={"nutrition_date": "2026-03-21", "label_photo": (BytesIO(png), "label.png")},
+                                content_type="multipart/form-data")
+        self.assertEqual(resp.get_json()["draft"]["calories_per_100g"], "250.0")
+        with self.client.session_transaction() as sess:
+            self.assertNotIn(f"nutrition_label_draft_{client_id}", sess)
+
+    # ----- Units: ml, kitchen measures, pieces and slices -----
+    def _food(self, client_id, name):
+        with app.app_context():
+            return FoodItem.query.filter_by(client_id=client_id, name=name).one()
+
+    def _log_unit(self, client_id, food_id, amount, unit):
+        return self.client.post(f"/client/{client_id}/nutrition/log-food-ajax", data={
+            "food_id": str(food_id), "amount": amount, "unit": unit, "meal_type": "breakfast", "logged_for": "2026-03-21",
+        }).get_json()
+
+    def test_liquids_per_100_ml_log_in_ml_cups_and_spoons(self):
+        client_id = self._serving_client()
+        self._add_food(client_id, name="Milk 2%", nutrition_basis="100ml", calories_per_100g="50", protein_per_100g="3.4",
+                       carbs_per_100g="4.8", fat_per_100g="2")
+        milk = self._food(client_id, "Milk 2%")
+        self.assertEqual((milk.nutrition_basis, milk.serving_label), ("100ml", None))
+        self.assertTrue(self._log_unit(client_id, milk.id, "200", "ml")["success"])
+        self.assertTrue(self._log_unit(client_id, milk.id, "1", "cup")["success"])
+        self.assertTrue(self._log_unit(client_id, milk.id, "2", "tbsp")["success"])
+        self.assertFalse(self._log_unit(client_id, milk.id, "100", "g")["success"])  # grams of a liquid: no
+        with app.app_context():
+            logs = FoodLogEntry.query.filter_by(client_id=client_id).order_by(FoodLogEntry.id).all()
+            self.assertEqual([(l.quantity_label, l.calories) for l in logs],
+                             [("200 ml", 100), ("1 × cup (240 ml)", 120), ("2 × tbsp (30 ml)", 15)])
+            self.assertEqual([l.unit_kind for l in logs], ["ml", "cup", "tbsp"])
+
+    def test_per_unit_foods_use_preset_units(self):
+        client_id = self._serving_client()
+        # A slice of cake: values per slice, weight unknown.
+        self._add_food(client_id, name="Cake", nutrition_basis="serving", serving_unit="slice", calories_per_100g="320",
+                       protein_per_100g="5", carbs_per_100g="40", fat_per_100g="15")
+        # A brownie piece of 45 g: can also be logged in grams.
+        self._add_food(client_id, name="Brownie", nutrition_basis="serving", serving_unit="piece", serving_grams="45",
+                       calories_per_100g="190", protein_per_100g="3", carbs_per_100g="25", fat_per_100g="9")
+        # Own word via "Other…".
+        self._add_food(client_id, name="Sarma", nutrition_basis="serving", serving_unit="other", serving_label="sarma",
+                       calories_per_100g="180", protein_per_100g="9", carbs_per_100g="12", fat_per_100g="10")
+        cake, brownie, sarma = (self._food(client_id, n) for n in ("Cake", "Brownie", "Sarma"))
+        self.assertEqual((cake.serving_label, brownie.serving_label, sarma.serving_label), ("slice", "piece", "sarma"))
+        self._log_unit(client_id, cake.id, "2", "serving")
+        self._log_unit(client_id, brownie.id, "90", "g")
+        self._log_unit(client_id, sarma.id, "3", "serving")
+        with app.app_context():
+            logs = FoodLogEntry.query.filter_by(client_id=client_id).order_by(FoodLogEntry.id).all()
+            self.assertEqual([(l.quantity_label, l.calories) for l in logs],
+                             [("2 × slice", 640), ("90 g", 380), ("3 × sarma", 540)])
+        page = self.client.get(f"/client/{client_id}?tab=nutrition&nutrition_date=2026-03-21").data.decode()
+        self.assertIn("/ slice", page)
+        self.assertIn('data-serving-key="piece"', page)
+
+    def test_spoons_of_a_per_100_g_food_need_their_weight(self):
+        client_id = self._serving_client()
+        resp = self._add_food(client_id, name="Peanut butter", serving_unit="tbsp", calories_per_100g="600",
+                              protein_per_100g="25", carbs_per_100g="20", fat_per_100g="50")
+        with app.app_context():
+            self.assertEqual(FoodItem.query.filter_by(name="Peanut butter").count(), 0)  # weight of one tbsp missing
+        self._add_food(client_id, name="Peanut butter", serving_unit="tbsp", serving_grams="16", calories_per_100g="600",
+                       protein_per_100g="25", carbs_per_100g="20", fat_per_100g="50")
+        pb = self._food(client_id, "Peanut butter")
+        self._log_unit(client_id, pb.id, "2", "serving")
+        with app.app_context():
+            log = FoodLogEntry.query.filter_by(client_id=client_id).one()
+            self.assertEqual((log.quantity_label, log.calories, log.unit_kind), ("2 × tbsp (32 g)", 192, "serving"))
+        # A cup of a per-100-ml food needs no size: 240 ml.
+        self._add_food(client_id, name="Juice", nutrition_basis="100ml", serving_unit="cup", calories_per_100g="45",
+                       protein_per_100g="0", carbs_per_100g="10", fat_per_100g="0")
+        self.assertEqual(self._food(client_id, "Juice").serving_grams, 240)
+
+    def test_editing_a_logged_drink_can_switch_from_ml_to_cups(self):
+        client_id = self._serving_client()
+        self._add_food(client_id, name="Kefir", nutrition_basis="100ml", calories_per_100g="40", protein_per_100g="3.4",
+                       carbs_per_100g="4", fat_per_100g="1")
+        kefir = self._food(client_id, "Kefir")
+        self._log_unit(client_id, kefir.id, "100", "ml")
+        with app.app_context():
+            log_id = FoodLogEntry.query.filter_by(client_id=client_id).one().id
+        resp = self._edit_log(client_id, log_id, amount="2", unit="cup")
+        self.assertTrue(resp.get_json()["success"], resp.data)
+        with app.app_context():
+            log = db.session.get(FoodLogEntry, log_id)
+            self.assertEqual((log.quantity_label, log.calories, log.unit_kind), ("2 × cup (480 ml)", 192, "cup"))
+
 if __name__ == "__main__":
     unittest.main()
