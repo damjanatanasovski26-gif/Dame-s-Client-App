@@ -2225,5 +2225,36 @@ class TrainerAppTests(unittest.TestCase):
             self.assertEqual(app_module.Supplement.query.filter(app_module.Supplement.client_id.isnot(None)).count(), 0)
             self.assertEqual(app_module.Supplement.query.count(), len(app_module.COMMON_SUPPLEMENTS))
 
+    # ----- Custom foods are shared with every client -----
+    def test_custom_food_is_shared_but_only_its_creator_and_coach_edit_it(self):
+        a_id = self._serving_client()
+        self._add_food(a_id, name="Sarma", nutrition_basis="serving", serving_unit="other", serving_label="sarma",
+                       calories_per_100g="180", protein_per_100g="9", carbs_per_100g="12", fat_per_100g="10", barcode="5310000000001")
+        sarma = self._food(a_id, "Sarma")
+        self.client.get("/logout")
+        b_id = self._create_client(name="Client B")
+        self._create_user("b_user", "pass123", client_id=b_id)
+        self._login("b_user", "pass123")
+        page = self.client.get(f"/client/{b_id}?tab=nutrition").data.decode()
+        self.assertIn(f'data-id="{sarma.id}"', page)
+        self.assertNotIn(f'aria-label="Edit food: Sarma"', page)
+        self.assertTrue(self._log_unit(b_id, sarma.id, "2", "serving")["success"])
+        found = self.client.post(f"/client/{b_id}/nutrition/barcode", data={"barcode": "5310000000001"}).get_json()
+        self.assertEqual((found.get("food") or {}).get("id"), sarma.id, found)
+        resp = self.client.post(f"/client/{b_id}/nutrition/foods/{sarma.id}/edit", data={"name": "Hacked", "calories_per_100g": "1"})
+        self.assertEqual(resp.status_code, 403)
+        # The coach can fix it; deleting client A keeps the food and B's diary.
+        self.client.get("/logout")
+        self._create_user("coach4", "pass123", role="admin")
+        self._login("coach4", "pass123")
+        page = self.client.get(f"/client/{b_id}?tab=nutrition").data.decode()
+        self.assertIn(f'aria-label="Edit food: Sarma"', page)
+        self.client.post(f"/delete/{a_id}")
+        with app.app_context():
+            food = db.session.get(FoodItem, sarma.id)
+            self.assertIsNotNone(food)
+            self.assertIsNone(food.client_id)
+            self.assertEqual(FoodLogEntry.query.filter_by(client_id=b_id).count(), 1)
+
 if __name__ == "__main__":
     unittest.main()

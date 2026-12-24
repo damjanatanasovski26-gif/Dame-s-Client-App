@@ -1726,7 +1726,6 @@ def get_accessible_food(client_id: int, food_id: int):
     return (
         FoodItem.query
         .filter(FoodItem.id == food_id)
-        .filter(or_(FoodItem.client_id.is_(None), FoodItem.client_id == client_id))
         .filter(FoodItem.deleted_at.is_(None))
         .first()
     )
@@ -2138,16 +2137,16 @@ def fetch_open_food_facts_product(code: str) -> dict | None:
 
 
 def find_food_by_barcode(client_id: int, code: str, include_deleted: bool = False):
-    """The client's own food wins over the shared one: it is their correction."""
+    """The client's own food wins (their correction), then the library's, then another client's."""
     query = (
         FoodItem.query
         .filter(FoodItem.barcode.in_(barcode_variants(code)))
-        .filter(or_(FoodItem.client_id.is_(None), FoodItem.client_id == client_id))
     )
     if not include_deleted:
         query = query.filter(FoodItem.deleted_at.is_(None))
     foods = query.order_by(FoodItem.id.asc()).all()
-    return next((f for f in foods if f.client_id == client_id), None) or (foods[0] if foods else None)
+    foods.sort(key=lambda f: (f.client_id != client_id, f.client_id is not None))
+    return foods[0] if foods else None
 
 
 def food_picker_payload(food: FoodItem):
@@ -4735,7 +4734,6 @@ def client_profile(client_id):
     )
     foods = (
         FoodItem.query
-        .filter(or_(FoodItem.client_id.is_(None), FoodItem.client_id == client.id))
         .filter(FoodItem.deleted_at.is_(None))
         .order_by(FoodItem.name.asc(), FoodItem.brand.asc(), FoodItem.id.asc())
         .all()
@@ -5262,12 +5260,11 @@ def delete_client_data(client: Client):
     PushSubscription.query.filter(
         or_(PushSubscription.client_id == cid, PushSubscription.user_id.in_(user_ids))
     ).delete(synchronize_session=False)
-    FoodLogEntry.query.filter(
-        or_(FoodLogEntry.client_id == cid, FoodLogEntry.food_id.in_(own_food_ids))
-    ).delete(synchronize_session=False)
-    FoodUnitSize.query.filter(
-        or_(FoodUnitSize.client_id == cid, FoodUnitSize.food_id.in_(own_food_ids))
-    ).delete(synchronize_session=False)
+    FoodLogEntry.query.filter_by(client_id=cid).delete(synchronize_session=False)
+    FoodUnitSize.query.filter_by(client_id=cid).delete(synchronize_session=False)
+    # Foods are shared: the ones they added stay for everyone else, without an owner.
+    if own_food_ids:
+        FoodItem.query.filter(FoodItem.id.in_(own_food_ids)).update({FoodItem.client_id: None}, synchronize_session=False)
     own_supplement_ids = [s.id for s in Supplement.query.filter_by(client_id=cid).all()]
     SupplementLog.query.filter(
         or_(SupplementLog.client_id == cid, SupplementLog.supplement_id.in_(own_supplement_ids))
@@ -5276,7 +5273,7 @@ def delete_client_data(client: Client):
     ChatPhoto.query.filter(
         ChatPhoto.message_id.in_(db.session.query(Message.id).filter(Message.client_id == cid))
     ).delete(synchronize_session=False)
-    for model in (FoodItem, StrengthLogEntry, Measurement, SessionLog, ClientNote,
+    for model in (StrengthLogEntry, Measurement, SessionLog, ClientNote,
                   Appointment, ProgressPhoto, ClientGoal, Payment, MembershipPause, Message):
         model.query.filter_by(client_id=cid).delete(synchronize_session=False)
     if user_ids:
@@ -5747,12 +5744,10 @@ def add_food_item(client_id):
 
 
 def can_manage_food(food: FoodItem, client_id: int) -> bool:
-    """Coach: any food in the library. Client: only foods they added themselves."""
+    """Every food is shared. Coach: can edit any. Client: only the foods they added themselves."""
     if food.deleted_at:
         return False
-    if food.client_id is not None and food.client_id != client_id:
-        return False
-    return is_admin() or food.client_id == client_id
+    return is_admin() or (food.client_id is not None and food.client_id == client_id)
 
 
 def get_managed_food_or_403(client_id: int, food_id: int):
@@ -5943,7 +5938,6 @@ def add_food_log_entry(client_id):
                 (
                     item for item in (
                         FoodItem.query
-                        .filter(or_(FoodItem.client_id.is_(None), FoodItem.client_id == client.id))
                         .filter(FoodItem.deleted_at.is_(None))
                         .order_by(FoodItem.name.asc(), FoodItem.brand.asc(), FoodItem.id.asc())
                         .all()
@@ -5988,7 +5982,6 @@ def add_food_log_entry_ajax(client_id):
                 (
                     item for item in (
                         FoodItem.query
-                        .filter(or_(FoodItem.client_id.is_(None), FoodItem.client_id == client.id))
                         .filter(FoodItem.deleted_at.is_(None))
                         .order_by(FoodItem.name.asc(), FoodItem.brand.asc(), FoodItem.id.asc())
                         .all()

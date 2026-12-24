@@ -204,10 +204,11 @@
     <div class="ui-rows ui-foodlist" id="foodList">
       {% for food in foods %}
         {% set usage = food_usage_stats.get(food.id, {}) %}
-        {% set can_edit_food = is_admin or food.client_id %}
+        {% set mine = food.client_id is not none and food.client_id == client.id %}
+        {% set can_edit_food = is_admin or mine %}
         <div class="ui-row" data-food
           data-id="{{ food.id }}" data-name="{{ food.name }}{% if food.display_brand %} - {{ food.display_brand }}{% endif %}"
-          data-custom="{{ 1 if food.client_id else 0 }}" data-frequency="{{ usage.get('count', 0) }}" data-recent="{{ usage.get('last_used', '') }}"
+          data-custom="{{ 1 if mine else 0 }}" data-frequency="{{ usage.get('count', 0) }}" data-recent="{{ usage.get('last_used', '') }}"
           data-search="{{ (food.name ~ ' ' ~ (food.display_brand or ''))|lower }}"
           data-food-name="{{ food.name }}" data-brand="{{ food.display_brand or '' }}"
           data-kcal="{{ food.calories_per_100g }}" data-protein="{{ food.protein_per_100g }}" data-carbs="{{ food.carbs_per_100g }}" data-fat="{{ food.fat_per_100g }}"
@@ -218,7 +219,7 @@
               <span class="ui-row__title">{{ food.name }}{% if food.display_brand %}<span class="ui-muted">, {{ food.display_brand }}</span>{% endif %}</span>
               <span class="ui-row__sub">{{ food.calories_per_100g|round|int }} kcal · P {{ food.protein_per_100g|round(1) }} · C {{ food.carbs_per_100g|round(1) }} · F {{ food.fat_per_100g|round(1) }} / {{ food.basis_display }}</span>
             </span>
-            {% if food.client_id %}<span class="ui-pill ui-pill--plain">{{ t("Mine") }}</span>{% endif %}
+            {% if mine %}<span class="ui-pill ui-pill--plain">{{ t("Mine") }}</span>{% endif %}
           </button>
           {% if can_edit_food %}
             <button type="button" class="ui-meal__del" data-food-edit aria-label="{{ t('Edit food') }}: {{ food.name }}">{{ icon("edit", 16) }}</button>
