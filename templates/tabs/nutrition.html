@@ -56,7 +56,11 @@
 
   <section class="ui-card" aria-label="{{ t('Daily totals') }}">
     <div class="ui-kcal">
-      <div id="nutriRing">{{ kcal_ring(ns.totals, ns.goal, t("of {n}", n="{:,}".format(ns.goal|int)) if ns.goal else "kcal") }}</div>
+      {% if is_admin %}
+        <button type="button" id="nutriRing" class="ui-kcal__ringbtn" data-ds-modal-open="macroSheet" aria-label="{{ t('Daily targets') }}">{{ kcal_ring(ns.totals, ns.goal, t("of {n}", n="{:,}".format(ns.goal|int)) if ns.goal else "kcal") }}</button>
+      {% else %}
+        <div id="nutriRing">{{ kcal_ring(ns.totals, ns.goal, t("of {n}", n="{:,}".format(ns.goal|int)) if ns.goal else "kcal") }}</div>
+      {% endif %}
       <div class="ui-macros">
         {% for key, label, goal in (("protein", t("Protein"), ns.protein_goal), ("carbs", t("Carbs"), ns.carbs_goal), ("fat", t("Fat"), ns.fat_goal)) %}
           {% set val = ns.totals[key] %}
@@ -70,7 +74,7 @@
     <div class="ui-card__head" style="align-items:center">
       <span class="ui-row__sub" id="nutriStatus">{{ t(ns.status) }}</span>
       {% if is_admin %}
-        <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-open="targetSheet">{{ icon("target") }}{{ t("Daily target") }}: <span class="nutrition-ring-goal">{{ "{:,}".format(client.daily_calorie_target) if client.daily_calorie_target else "–" }}</span></button>
+        <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-open="macroSheet">{{ icon("target") }}{{ t("Daily target") }}: <span class="nutrition-ring-goal">{{ "{:,}".format(client.daily_calorie_target) if client.daily_calorie_target else "–" }}</span></button>
       {% endif %}
     </div>
   </section>
@@ -321,6 +325,50 @@
   </form>
 {% endcall %}
 
+{# ---------- Macro targets (coach): grams decide the calories ---------- #}
+{% if is_admin %}
+{% set mt = macro_targets %}
+{% set start = {
+  "protein": mt.protein or ((mt.weight * 2)|round|int if mt.weight else 150),
+  "carbs": mt.carbs or 250,
+  "fat": mt.fat or 70,
+} %}
+{% call sheet("macroSheet", t("Daily targets")) %}
+  <form class="ui-form" id="macroForm" action="{{ url_for('update_macro_targets', client_id=client.id) }}" method="POST" autocomplete="off">
+    {{ csrf() }}
+    <input type="hidden" name="nutrition_date" value="{{ nutrition_date.isoformat() }}">
+    <div>
+      <output class="num ui-target-out" id="macroKcal">0 kcal</output>
+      <div class="ui-macro-split" id="macroSplitBar" aria-hidden="true"><i class="ui-bar--protein"></i><i class="ui-bar--carbs"></i><i class="ui-bar--fat"></i></div>
+      <p class="ui-field__hint" id="macroSplitText" style="text-align:center"></p>
+    </div>
+    {% for key, label, top in (("protein", t("Protein"), 400), ("carbs", t("Carbs"), 700), ("fat", t("Fat"), 250)) %}
+      <div class="ui-macro-slider" data-macro-slider="{{ key }}">
+        <div class="ui-macro-slider__head">
+          <label class="ui-field__label" for="macro_{{ key }}">{{ label }}</label>
+          <span class="ui-macro-slider__val"><input class="ui-input" id="macro_{{ key }}" type="number" name="{{ key }}" min="0" max="{{ top }}" step="1" inputmode="numeric" value="{{ start[key] }}" required> g</span>
+        </div>
+        <input type="range" class="ui-range ui-range--{{ key }}" min="0" max="{{ top }}" step="1" value="{{ start[key] }}" aria-label="{{ label }} (g)" data-range>
+        {% if key == "protein" %}<span class="ui-field__hint" id="macroPerKg"></span>{% endif %}
+      </div>
+    {% endfor %}
+    <p class="ui-field__hint">{{ t("Calories follow from the grams: 4 kcal per g of protein or carbs, 9 per g of fat.") }}</p>
+    {{ button(t("Save targets"), type="submit", block=True) }}
+  </form>
+  {% if mt.custom %}
+    <form class="ui-form" action="{{ url_for('update_macro_targets', client_id=client.id) }}" method="POST">
+      {{ csrf() }}
+      <input type="hidden" name="nutrition_date" value="{{ nutrition_date.isoformat() }}">
+      <input type="hidden" name="action" value="auto">
+      {{ button(t("Back to automatic"), type="submit", variant="secondary", block=True) }}
+      <p class="ui-field__hint">{{ t("Automatic: protein 2 g per kg of body weight, fat a quarter of the calories, carbs the rest.") }}</p>
+    </form>
+  {% else %}
+    <p class="ui-field__hint">{{ t("Now automatic: protein 2 g per kg of body weight, fat a quarter of the calories, carbs the rest. Saving sets your own grams.") }}</p>
+  {% endif %}
+{% endcall %}
+{% endif %}
+
 {# ---------- Calorie target ---------- #}
 {% call sheet("targetSheet", t("Daily calories"), (None if is_admin else t("This sets the size of your rings. You can change it later with your coach."))) %}
   <form class="ui-form" action="{{ url_for('update_calorie_target', client_id=client.id) }}" method="POST">
@@ -350,6 +398,7 @@
       "remove": t("Remove this food from the diary?"),
       "delete": t("Delete"),
       "of": t("of {n}"),
+      "protein": t("Protein"), "carbs": t("Carbs"), "fat": t("Fat"),
       "scanning": t("Reading the label…"),
       "scan_off": t("Label scanning isn't set up yet."),
       "scan_slow": t("Reading the label took too long. Type the values, or try a closer, sharper photo."),
@@ -984,6 +1033,35 @@
     const slider = document.getElementById("targetSlider");
     const out = document.getElementById("targetOut");
     if (slider && out) slider.addEventListener("input", function () { out.textContent = fmtInt(slider.value) + " kcal"; });
+
+    // ----- Macro targets (coach) -----
+    const macroForm = document.getElementById("macroForm");
+    if (macroForm) {
+      const bodyWeight = {{ (macro_targets.weight or 0)|tojson }};
+      const perKgText = {{ t("{g} g per kg of body weight ({kg} kg)")|tojson }};
+      const noWeightText = {{ t("No weigh-in yet. Protein can't be worked out per kg.")|tojson }};
+      const macroGrams = function (key) { return Math.max(0, Number(macroForm.elements[key].value) || 0); };
+      const showMacros = function () {
+        const p = macroGrams("protein"), c = macroGrams("carbs"), f = macroGrams("fat");
+        const kcal = p * 4 + c * 4 + f * 9;
+        document.getElementById("macroKcal").textContent = fmtInt(kcal) + " kcal";
+        const parts = [p * 4, c * 4, f * 9];
+        const bars = document.querySelectorAll("#macroSplitBar i");
+        parts.forEach(function (v, i) { bars[i].style.flexGrow = kcal ? v / kcal : 0; });
+        document.getElementById("macroSplitText").textContent = kcal
+          ? [T.protein, T.carbs, T.fat].map(function (name, i) { return name + " " + Math.round(parts[i] / kcal * 100) + "%"; }).join(" · ")
+          : "";
+        document.getElementById("macroPerKg").textContent = bodyWeight
+          ? perKgText.replace("{g}", (p / bodyWeight).toFixed(1)).replace("{kg}", r1(bodyWeight))
+          : noWeightText;
+      };
+      macroForm.querySelectorAll("[data-macro-slider]").forEach(function (row) {
+        const num = row.querySelector("input[type=number]"), range = row.querySelector("[data-range]");
+        range.addEventListener("input", function () { num.value = range.value; showMacros(); });
+        num.addEventListener("input", function () { range.value = num.value; showMacros(); });
+      });
+      showMacros();
+    }
 
     basisHint(review);
     filter();

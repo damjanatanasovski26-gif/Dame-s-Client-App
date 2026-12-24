@@ -57,6 +57,13 @@
       <span class="ui-section__icon">{{ icon("download") }}</span>
       <span class="ui-row__main"><span class="ui-row__title">{{ t("Download payments (CSV)") }}</span></span>
     </a>
+    <a class="ui-row" href="{{ url_for('export_foods_csv') }}">
+      <span class="ui-section__icon">{{ icon("download") }}</span>
+      <span class="ui-row__main">
+        <span class="ui-row__title">{{ t("Download foods (CSV)") }}</span>
+        <span class="ui-row__sub">{{ t("Foods clients added or scanned, with their calories and macros.") }}</span>
+      </span>
+    </a>
     <a class="ui-row" href="{{ url_for('backup_database') }}">
       <span class="ui-section__icon">{{ icon("download") }}</span>
       <span class="ui-row__main"><span class="ui-row__title">{{ t("Download database backup") }}</span></span>

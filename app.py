@@ -522,6 +522,16 @@ class Client(db.Model):
     # Set on the coach's own record (their nutrition and progress), never on a client.
     # Such a record is kept out of client lists, reminders, chats and exports.
     owner_user_id = db.Column(db.Integer, nullable=True, unique=True, index=True)
+    # Daily macro targets in grams, set by the coach. When all three are set they
+    # decide the calories (4/4/9 kcal per g); otherwise targets come from
+    # nutrition_targets(): protein 2 g per kg of body weight, the rest from the calories.
+    protein_target_g = db.Column(db.Integer, nullable=True)
+    carbs_target_g = db.Column(db.Integer, nullable=True)
+    fat_target_g = db.Column(db.Integer, nullable=True)
+
+    @property
+    def has_macro_targets(self):
+        return None not in (self.protein_target_g, self.carbs_target_g, self.fat_target_g)
 
     # rollover system
     rollover_bonus = db.Column(db.Integer, default=0)  # bonus sessions for a specific next week
@@ -2552,7 +2562,39 @@ def scan_label_file_text(image_path: str):
         return scan_label_image_text(image)
 
 
-def build_nutrition_summary(logs: list[FoodLogEntry], calorie_target: int | None):
+PROTEIN_G_PER_KG = 2
+
+
+def macro_calories(protein, carbs, fat):
+    return round((protein or 0) * 4 + (carbs or 0) * 4 + (fat or 0) * 9)
+
+
+def latest_body_weight(client_id):
+    m = (Measurement.query.filter_by(client_id=client_id).filter(Measurement.weight.isnot(None))
+         .order_by(Measurement.date.desc(), Measurement.id.desc()).first())
+    return m.weight if m and m.weight and m.weight > 0 else None
+
+
+def nutrition_targets(client):
+    """Daily targets: the coach's grams if set, else protein from body weight and the rest from calories."""
+    weight = latest_body_weight(client.id)
+    if client.has_macro_targets:
+        p, c, f = client.protein_target_g, client.carbs_target_g, client.fat_target_g
+        return {"calories": macro_calories(p, c, f), "protein": p, "carbs": c, "fat": f, "weight": weight, "custom": True}
+    kcal = client.daily_calorie_target or 0
+    if weight:
+        # 2 g protein per kg, a quarter of the calories from fat, carbs make up the rest.
+        p = round(weight * PROTEIN_G_PER_KG)
+        f = round(kcal * 0.25 / 9) if kcal else 0
+        c = max(0, round((kcal - p * 4 - f * 9) / 4)) if kcal else 0
+    else:
+        # No weigh-in yet: split the calories 35 / 40 / 25.
+        p, c, f = (round(kcal * 0.35 / 4), round(kcal * 0.40 / 4), round(kcal * 0.25 / 9)) if kcal else (0, 0, 0)
+    return {"calories": kcal, "protein": p, "carbs": c, "fat": f, "weight": weight, "custom": False}
+
+
+def build_nutrition_summary(logs: list[FoodLogEntry], calorie_target):
+    """calorie_target: nutrition_targets(client), or a calorie number (macros split 35/40/25)."""
     totals = {
         "calories": round(sum(log.calories for log in logs), 1),
         "protein": round(sum(log.protein for log in logs), 1),
@@ -2571,11 +2613,14 @@ def build_nutrition_summary(logs: list[FoodLogEntry], calorie_target: int | None
             "calories": round(sum(log.calories for log in meal_logs), 1),
         })
 
-    goal = calorie_target or 0
-    # Calculate macro goals based on calorie target
-    protein_goal = round((goal * 0.35) / 4) if goal > 0 else 0
-    carbs_goal = round((goal * 0.40) / 4) if goal > 0 else 0
-    fat_goal = round((goal * 0.25) / 9) if goal > 0 else 0
+    if isinstance(calorie_target, dict):
+        goal = calorie_target["calories"] or 0
+        protein_goal, carbs_goal, fat_goal = calorie_target["protein"], calorie_target["carbs"], calorie_target["fat"]
+    else:
+        goal = calorie_target or 0
+        protein_goal = round((goal * 0.35) / 4) if goal > 0 else 0
+        carbs_goal = round((goal * 0.40) / 4) if goal > 0 else 0
+        fat_goal = round((goal * 0.25) / 9) if goal > 0 else 0
 
     if goal > 0:
         ratio = totals["calories"] / goal
@@ -4375,7 +4420,8 @@ def client_profile(client_id):
         .order_by(FoodLogEntry.created_at.desc(), FoodLogEntry.id.desc())
         .all()
     )
-    nutrition_summary = build_nutrition_summary(food_logs, client.daily_calorie_target)
+    macro_targets = nutrition_targets(client)
+    nutrition_summary = build_nutrition_summary(food_logs, macro_targets)
     nutrition_search_results = get_nutrition_search_results(client.id)
     nutrition_label_draft = get_nutrition_label_draft(client.id)
     strength_entries = (
@@ -4493,6 +4539,7 @@ def client_profile(client_id):
         nutrition_max_date=nutrition_max_date(),
         nutrition_day_title=nutrition_day_label(nutrition_date),
         nutrition_summary=nutrition_summary,
+        macro_targets=macro_targets,
         nutrition_search_results=nutrition_search_results,
         nutrition_label_draft=nutrition_label_draft,
         label_scan_enabled=label_scan_enabled(),
@@ -4559,6 +4606,36 @@ def export_sessions_csv():
     return csv_download_response(
         "sessions_export.csv",
         ["id", "client_id", "client_name", "date", "note"],
+        rows,
+    )
+
+
+@app.route("/export/foods.csv")
+@login_required
+def export_foods_csv():
+    """Foods clients added or scanned (not the built-in or CAPNUTRA library), to check their values."""
+    if not is_admin():
+        return "Forbidden", 403
+    foods = (FoodItem.query.filter(FoodItem.source.notin_(("capnutra", "seed")), FoodItem.deleted_at.is_(None))
+             .order_by(FoodItem.created_at.desc()).all())
+    uses = dict(db.session.query(FoodLogEntry.food_id, func.count(FoodLogEntry.id)).group_by(FoodLogEntry.food_id).all())
+    log_security_event("export_foods_csv", f"rows={len(foods)}")
+    rows = []
+    for f in foods:
+        rows.append([
+            f.id, f.name, f.brand or "", f.source, f.barcode or "",
+            "client" if f.client_id else "shared",
+            "per serving" if f.per_serving else "per 100 g",
+            f.serving_label or "", f.serving_grams if f.serving_grams is not None else "",
+            f.calories_per_100g, f.protein_per_100g, f.carbs_per_100g, f.fat_per_100g,
+            macro_calories(f.protein_per_100g, f.carbs_per_100g, f.fat_per_100g),
+            uses.get(f.id, 0),
+            f.created_at.strftime("%Y-%m-%d") if f.created_at else "",
+        ])
+    return csv_download_response(
+        "foods_export.csv",
+        ["id", "name", "brand", "source", "barcode", "visible_to", "values_are", "serving_name", "serving_grams",
+         "calories", "protein_g", "carbs_g", "fat_g", "kcal_from_macros", "times_logged", "added_on"],
         rows,
     )
 
@@ -5047,6 +5124,9 @@ def update_calorie_target(client_id):
     client = get_or_404(Client, client_id)
     target_raw = (request.form.get("daily_calorie_target") or "").strip()
     nutrition_date = parse_iso_date(request.form.get("nutrition_date")) or local_today()
+    if client.has_macro_targets and not is_admin():
+        return nutrition_redirect(client.id, err="Your coach has set your daily targets.", logged_for=nutrition_date)
+    client.protein_target_g = client.carbs_target_g = client.fat_target_g = None
     if not target_raw:
         client.daily_calorie_target = None
         db.session.commit()
@@ -5064,6 +5144,39 @@ def update_calorie_target(client_id):
     return nutrition_redirect(client.id, msg="Daily calorie target updated.", logged_for=nutrition_date)
 
 
+MACRO_LIMITS = {"protein": 500, "carbs": 900, "fat": 300}
+
+
+@app.route("/client/<int:client_id>/nutrition/macros", methods=["POST"])
+@login_required
+def update_macro_targets(client_id):
+    """Coach only: daily protein, carbs and fat in grams; the calories follow from them."""
+    if not is_admin():
+        return "Forbidden", 403
+    client = get_or_404(Client, client_id)
+    nutrition_date = parse_iso_date(request.form.get("nutrition_date")) or local_today()
+    if request.form.get("action") == "auto":
+        client.protein_target_g = client.carbs_target_g = client.fat_target_g = None
+        db.session.commit()
+        return nutrition_redirect(client.id, msg="Targets are automatic again.", logged_for=nutrition_date)
+    grams = {}
+    for key, limit in MACRO_LIMITS.items():
+        try:
+            value = round(float((request.form.get(key) or "").replace(",", ".")))
+        except ValueError:
+            return nutrition_redirect(client.id, err="Enter protein, carbs and fat in grams.", logged_for=nutrition_date)
+        if not 0 <= value <= limit:
+            return nutrition_redirect(client.id, err="Enter protein, carbs and fat in grams.", logged_for=nutrition_date)
+        grams[key] = value
+    kcal = macro_calories(grams["protein"], grams["carbs"], grams["fat"])
+    if kcal <= 0:
+        return nutrition_redirect(client.id, err="Enter protein, carbs and fat in grams.", logged_for=nutrition_date)
+    client.protein_target_g, client.carbs_target_g, client.fat_target_g = grams["protein"], grams["carbs"], grams["fat"]
+    client.daily_calorie_target = kcal
+    db.session.commit()
+    return nutrition_redirect(client.id, msg="Daily targets updated.", logged_for=nutrition_date)
+
+
 @app.route("/client/<int:client_id>/nutrition/update-target-ajax", methods=["POST"])
 @login_required
 def update_calorie_target_ajax(client_id):
@@ -5073,6 +5186,9 @@ def update_calorie_target_ajax(client_id):
     client = get_or_404(Client, client_id)
     target_raw = (request.form.get("daily_calorie_target") or "").strip()
     nutrition_date = parse_iso_date(request.form.get("nutrition_date")) or local_today()
+    if client.has_macro_targets and not is_admin():
+        return jsonify({"success": False, "error": t("Your coach has set your daily targets.")}), 403
+    client.protein_target_g = client.carbs_target_g = client.fat_target_g = None
 
     if not target_raw:
         client.daily_calorie_target = None
@@ -5083,7 +5199,7 @@ def update_calorie_target_ajax(client_id):
             .order_by(FoodLogEntry.created_at.desc(), FoodLogEntry.id.desc())
             .all()
         )
-        nutrition_summary = build_nutrition_summary(food_logs, client.daily_calorie_target)
+        nutrition_summary = build_nutrition_summary(food_logs, nutrition_targets(client))
         return jsonify({
             "success": True,
             "message": t("Daily calorie target cleared."),
@@ -5106,7 +5222,7 @@ def update_calorie_target_ajax(client_id):
         .order_by(FoodLogEntry.created_at.desc(), FoodLogEntry.id.desc())
         .all()
     )
-    nutrition_summary = build_nutrition_summary(food_logs, client.daily_calorie_target)
+    nutrition_summary = build_nutrition_summary(food_logs, nutrition_targets(client))
 
     return jsonify({
         "success": True,
@@ -5131,7 +5247,7 @@ def nutrition_day_summary_ajax(client_id):
         .order_by(FoodLogEntry.created_at.desc(), FoodLogEntry.id.desc())
         .all()
     )
-    nutrition_summary = build_nutrition_summary(food_logs, client.daily_calorie_target)
+    nutrition_summary = build_nutrition_summary(food_logs, nutrition_targets(client))
     return jsonify({
         "success": True,
         "nutrition_date": nutrition_date.isoformat(),
@@ -5520,7 +5636,7 @@ def add_food_log_entry_ajax(client_id):
         .order_by(FoodLogEntry.created_at.desc(), FoodLogEntry.id.desc())
         .all()
     )
-    nutrition_summary = build_nutrition_summary(food_logs, client.daily_calorie_target)
+    nutrition_summary = build_nutrition_summary(food_logs, nutrition_targets(client))
 
     return jsonify({
         "success": True,
@@ -5701,7 +5817,7 @@ def edit_food_log_entry(client_id, log_id):
         .order_by(FoodLogEntry.created_at.desc(), FoodLogEntry.id.desc())
         .all()
     )
-    nutrition_summary = build_nutrition_summary(food_logs, client.daily_calorie_target)
+    nutrition_summary = build_nutrition_summary(food_logs, nutrition_targets(client))
     return jsonify({
         "success": True,
         "message": t("Diary entry updated."),

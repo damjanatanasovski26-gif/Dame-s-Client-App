@@ -1773,5 +1773,85 @@ class TrainerAppTests(unittest.TestCase):
         with app.app_context():
             self.assertEqual(Client.query.filter(Client.owner_user_id.isnot(None)).count(), 1)
 
+    # ----- Daily macro targets -----
+    def _summary_for(self, client_id):
+        resp = self.client.get(f"/client/{client_id}/nutrition/day-summary-ajax?nutrition_date={local_today().isoformat()}")
+        return resp.get_json()["nutrition_summary"]
+
+    def test_protein_target_is_two_grams_per_kg_of_body_weight(self):
+        client_id = self._coach_with_client()
+        with app.app_context():
+            c = db.session.get(Client, client_id)
+            c.daily_calorie_target = 2400
+            db.session.add(Measurement(client_id=client_id, weight=79.6))
+            db.session.commit()
+        s = self._summary_for(client_id)
+        self.assertEqual((s["goal"], s["protein_goal"], s["fat_goal"], s["carbs_goal"]), (2400, 159, 67, 290))
+        with app.app_context():  # without a weigh-in, the old 35/40/25 split
+            Measurement.query.delete(); db.session.commit()
+        s = self._summary_for(client_id)
+        self.assertEqual((s["protein_goal"], s["carbs_goal"], s["fat_goal"]), (210, 240, 67))
+
+    def test_coach_sets_macro_grams_and_calories_follow(self):
+        client_id = self._coach_with_client()
+        self.client.post(f"/client/{client_id}/nutrition/macros", data={"protein": "180", "carbs": "250", "fat": "70"})
+        with app.app_context():
+            c = db.session.get(Client, client_id)
+            self.assertEqual((c.protein_target_g, c.carbs_target_g, c.fat_target_g, c.daily_calorie_target), (180, 250, 70, 2350))
+            db.session.add(Measurement(client_id=client_id, weight=100)); db.session.commit()  # a weigh-in doesn't override the coach
+        s = self._summary_for(client_id)
+        self.assertEqual((s["goal"], s["protein_goal"], s["carbs_goal"], s["fat_goal"]), (2350, 180, 250, 70))
+        page = self.client.get(f"/client/{client_id}?tab=nutrition").data
+        self.assertIn(b'data-ds-modal-open="macroSheet"', page)
+        self.assertIn(b"Back to automatic", page)
+        # Invalid grams change nothing.
+        self.client.post(f"/client/{client_id}/nutrition/macros", data={"protein": "abc", "carbs": "250", "fat": "70"})
+        self.client.post(f"/client/{client_id}/nutrition/macros", data={"protein": "9999", "carbs": "250", "fat": "70"})
+        with app.app_context():
+            self.assertEqual(db.session.get(Client, client_id).protein_target_g, 180)
+        self.client.post(f"/client/{client_id}/nutrition/macros", data={"action": "auto"})
+        s = self._summary_for(client_id)
+        self.assertEqual((s["goal"], s["protein_goal"]), (2350, 200))  # calories kept, protein from 100 kg
+
+    def test_clients_cannot_change_targets_the_coach_set(self):
+        client_id = self._coach_with_client()
+        self.client.post(f"/client/{client_id}/nutrition/macros", data={"protein": "150", "carbs": "200", "fat": "60"})
+        self.client.get("/logout")
+        self._login("real_user", "pass123")
+        self.assertEqual(self.client.post(f"/client/{client_id}/nutrition/macros", data={"protein": "10", "carbs": "10", "fat": "10"}).status_code, 403)
+        resp = self.client.post(f"/client/{client_id}/nutrition/update-target-ajax", data={"daily_calorie_target": "3000"})
+        self.assertEqual(resp.status_code, 403)
+        page = self.client.get(f"/client/{client_id}?tab=nutrition").data
+        self.assertNotIn(b'id="macroSheet"', page)
+        with app.app_context():
+            c = db.session.get(Client, client_id)
+            self.assertEqual((c.protein_target_g, c.daily_calorie_target), (150, 1940))
+
+    def test_foods_export_lists_added_and_scanned_foods_only(self):
+        client_id = self._coach_with_client()
+        with app.app_context():
+            db.session.add_all([
+                FoodItem(name="Sarma", source="manual", client_id=client_id, nutrition_basis="serving", serving_label="sarma",
+                         calories_per_100g=180, protein_per_100g=9, carbs_per_100g=12, fat_per_100g=10),
+                FoodItem(name="Nutella", brand="Ferrero", source="openfoodfacts", barcode="3017620422003",
+                         calories_per_100g=539, protein_per_100g=6.3, carbs_per_100g=57.5, fat_per_100g=30.9),
+                FoodItem(name="Builtin Rice", source="seed", calories_per_100g=130),
+                FoodItem(name="Capnutra Bread", source="capnutra", calories_per_100g=250),
+                FoodItem(name="Removed Food", source="manual", calories_per_100g=100, deleted_at=datetime(2026, 1, 1)),
+            ])
+            db.session.commit()
+        resp = self.client.get("/export/foods.csv")
+        self.assertEqual(resp.status_code, 200)
+        text = resp.data.decode("utf-8-sig")
+        self.assertIn("kcal_from_macros", text.splitlines()[0])
+        self.assertIn("Sarma,,manual,,client,per serving,sarma,,180.0,9.0,12.0,10.0,174", text)
+        self.assertIn("Nutella,Ferrero,openfoodfacts,3017620422003,shared,per 100 g", text)
+        for hidden in ("Builtin Rice", "Capnutra Bread", "Removed Food"):
+            self.assertNotIn(hidden, text)
+        self.assertIn(b"/export/foods.csv", self.client.get("/settings").data)
+        self.client.get("/logout")
+        self._login("real_user", "pass123")
+        self.assertEqual(self.client.get("/export/foods.csv").status_code, 403)
+
 if __name__ == "__main__":
     unittest.main()
