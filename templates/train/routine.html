@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% from "ui.html" import icon, top, flash, csrf, button, sheet %}
+{% from "train/parts.html" import tile, chevron %}
+{% set title = routine.name %}
+
+{% block content %}
+{% call top(routine.name, eyebrow=(program.name if program else t("Routine")), back_href=back_href) %}
+  <details class="ui-menu">
+    <summary class="ui-iconbtn" aria-label="{{ t('More') }}">{{ icon("more") }}</summary>
+    <div class="ui-menu__panel">
+      {% if editable %}<a class="ui-menu__item" href="{{ url_for('train_routine_edit', client_id=client.id, routine_id=routine.id) }}" data-ds-nav>{{ icon("edit") }}{{ t("Edit routine") }}</a>{% endif %}
+      <form action="{{ url_for('train_routine_duplicate', client_id=client.id, routine_id=routine.id) }}" method="POST">
+        {{ csrf() }}<button type="submit" class="ui-menu__item">{{ icon("copy") }}{{ t("Duplicate") }}</button>
+      </form>
+      {% if editable %}<button type="button" class="ui-menu__item" data-ds-modal-open="moveRoutineSheet">{{ icon("move") }}{{ t("Move to program") }}</button>{% endif %}
+      {% if copy_targets %}<button type="button" class="ui-menu__item" data-ds-modal-open="copyRoutineSheet">{{ icon("user") }}{{ t("Copy to a client") }}</button>{% endif %}
+      {% if editable %}
+      <div class="ui-menu__sep"></div>
+      <form action="{{ url_for('train_routine_delete', client_id=client.id, routine_id=routine.id) }}" method="POST" data-ds-confirm="{{ t('Delete {name}?', name=routine.name) }}">
+        {{ csrf() }}<button type="submit" class="ui-menu__item ui-menu__item--danger">{{ icon("trash") }}{{ t("Delete routine") }}</button>
+      </form>
+      {% endif %}
+    </div>
+  </details>
+{% endcall %}
+
+{{ flash(msg, err) }}
+
+<section class="ui-routinestats" aria-label="{{ t('Summary') }}">
+  <div><span class="ui-label">{{ t("Total sets") }}</span><b class="num">{{ stats.sets }}</b></div>
+  <div><span class="ui-label">{{ t("Duration") }}</span><b class="num">~{{ stats.minutes }} <small>{{ t("min") }}</small></b></div>
+  <div><span class="ui-label">{{ t("Exercises") }}</span><b class="num">{{ stats.exercises }}</b></div>
+</section>
+{% if stats.muscles %}
+<div class="ui-chips ui-musclechips" aria-label="{{ t('Muscles worked') }}">
+  {% for m in stats.muscles %}<span class="ui-pill ui-pill--plain">{{ m }}</span>{% endfor %}
+</div>
+{% endif %}
+{% if routine.created_by == "coach" and not viewer_is_admin %}<p class="ui-muted ui-small">{{ t("From your coach. You can't change it here, but you can change anything while you train, or duplicate it to make your own version.") }}</p>{% endif %}
+
+<section class="ui-card ui-tilelist" aria-label="{{ t('Exercises') }}">
+  <div class="ui-rows">
+    {% for item in items %}
+    <a class="ui-row ui-tilerow" href="{{ url_for('exercise_detail', exercise_id=item.exercise.id) }}" data-ds-nav>
+      {{ tile(icon_name="eq-" ~ item.exercise.equipment) }}
+      <span class="ui-row__main">
+        <span class="ui-row__title">{{ item.exercise.name }}</span>
+        <span class="ui-row__sub">{{ item.line }}{% if item.rest %} · {{ icon("clock", 13) }} {{ rest_label(item.rest) }}{% endif %}</span>
+        {% if item.note %}<span class="ui-row__sub ui-routine__note">{{ item.note }}</span>{% endif %}
+      </span>
+      {{ chevron() }}
+    </a>
+    {% endfor %}
+  </div>
+  {% if not items %}<div class="ui-empty">{{ icon("strength") }}<span>{{ t("No exercises yet.") }}</span></div>{% endif %}
+</section>
+
+{% if editable %}
+<div class="ui-stickybar">
+  {{ button(t("Edit routine"), href=url_for('train_routine_edit', client_id=client.id, routine_id=routine.id), variant="secondary", icon_name="edit", block=True, nav=True) }}
+</div>
+{% endif %}
+
+{% if editable %}
+{% call sheet("moveRoutineSheet", t("Move to program")) %}
+  <form class="ui-form" action="{{ url_for('train_routine_move', client_id=client.id, routine_id=routine.id) }}" method="POST">
+    {{ csrf() }}
+    <select class="ui-select" name="program_id" aria-label="{{ t('Program') }}">
+      <option value="">{{ t("No program") }}</option>
+      {% for p in programs %}<option value="{{ p.id }}"{% if p.id == routine.program_id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+    {{ button(t("Move"), type="submit", block=True) }}
+  </form>
+{% endcall %}
+{% endif %}
+
+{% if copy_targets %}
+{% call sheet("copyRoutineSheet", t("Copy to a client"), t("They get their own copy. Later changes here don't change their copy.")) %}
+  <form class="ui-form" action="{{ url_for('train_routine_copy', client_id=client.id, routine_id=routine.id) }}" method="POST">
+    {{ csrf() }}
+    <select class="ui-select" name="target_id" required aria-label="{{ t('Client') }}">
+      {% for cid, label in copy_targets %}<option value="{{ cid }}">{{ label }}</option>{% endfor %}
+    </select>
+    {{ button(t("Copy"), type="submit", block=True) }}
+  </form>
+{% endcall %}
+{% endif %}
+{% endblock %}

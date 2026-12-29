@@ -1,0 +1,326 @@
+{% extends "base.html" %}
+{% from "ui.html" import icon, top %}
+{% set title = t("Edit routine") if routine else t("New routine") %}
+
+{% block content %}
+{% call top(t("Edit routine") if routine else t("New routine"), back_href=back_href) %}
+  <button type="button" class="ui-btn ui-btn--primary ui-btn--sm" id="rxSave">{{ t("Save") }}</button>
+{% endcall %}
+
+<div class="ui-toast ui-toast--bad" id="rxError" role="alert" hidden>{{ icon("alert", 18) }}<span></span></div>
+
+<section class="ui-card">
+  <div class="ui-field">
+    <label class="ui-field__label" for="rxName">{{ t("Routine name") }}</label>
+    <input class="ui-input ui-rx__title" id="rxName" maxlength="80" value="{{ routine.name if routine else '' }}" placeholder="{{ t('e.g. Chest & Back A') }}" autocomplete="off">
+  </div>
+  {% if programs %}
+  <div class="ui-field">
+    <label class="ui-field__label" for="rxProgram">{{ t("Program") }}</label>
+    <select class="ui-select" id="rxProgram">
+      <option value="">{{ t("No program") }}</option>
+      {% for p in programs %}<option value="{{ p.id }}"{% if p.id == program_id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </div>
+  {% endif %}
+</section>
+
+<div id="rxList" class="ui-rxlist"></div>
+<div class="ui-empty" id="rxEmpty">{{ icon("strength") }}<span>{{ t("Add exercises to build the routine.") }}</span></div>
+<p class="ui-muted ui-small" id="rxHint" hidden>{{ t("Tap a set number to mark it as a warm-up (W), drop set (D) or set to failure (F).") }}</p>
+<button type="button" class="ui-btn ui-btn--primary ui-btn--block" id="rxAdd">{{ icon("plus") }}{{ t("Add exercise") }}</button>
+
+{# Exercise picker #}
+<div id="pickSheet" class="ui-sheet-backdrop" data-ds-modal>
+  <div class="ui-sheet ui-picker" role="dialog" aria-modal="true" aria-labelledby="pickSheet-title">
+    <div class="ui-sheet__grabber"></div>
+    <div class="ui-sheet__head">
+      <h2 class="ui-sheet__title" id="pickSheet-title">{{ t("Add exercises") }}</h2>
+      <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-close>{{ t("Cancel") }}</button>
+    </div>
+    <div class="ui-search">
+      {{ icon("search") }}
+      <input class="ui-input" type="search" id="pickSearch" placeholder="{{ t('Search exercises') }}" autocomplete="off" enterkeyhint="search" aria-label="{{ t('Search exercises') }}">
+    </div>
+    <div class="ui-fields-2">
+      <select class="ui-select" id="pickEquip" aria-label="{{ t('Equipment') }}">
+        <option value="">{{ t("All equipment") }}</option>
+        {% for key, label in equipment_options %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+      </select>
+      <select class="ui-select" id="pickMuscle" aria-label="{{ t('Muscle') }}">
+        <option value="">{{ t("All muscles") }}</option>
+        {% for key, label in muscle_options %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="ui-rows ui-picker__list" id="pickList"></div>
+    <p class="ui-muted ui-small" id="pickMore" hidden></p>
+    <div class="ui-picker__foot">
+      <button type="button" class="ui-btn ui-btn--primary ui-btn--block" id="pickDone" disabled></button>
+    </div>
+  </div>
+</div>
+
+<div hidden id="rxIcons">
+  {% for key, label in equipment_options %}<span data-eq="{{ key }}" data-label="{{ label }}">{{ icon("eq-" ~ key) }}</span>{% endfor %}
+  <span data-icon="more">{{ icon("more") }}</span>
+  <span data-icon="clock">{{ icon("clock", 16) }}</span>
+  <span data-icon="close">{{ icon("close", 16) }}</span>
+  <span data-icon="check">{{ icon("check", 18) }}</span>
+</div>
+<script type="application/json" id="rxData">{{ {
+  "routine_id": routine.id if routine else None,
+  "items": items,
+  "rows": picker_rows,
+  "muscles": dict(muscle_options),
+  "rest": rest_choices,
+  "save_url": url_for("train_routine_save", client_id=client.id),
+  "csrf": csrf_token(),
+  "text": {
+    "set": t("Set"), "kg": t("Kg"), "reps": t("Reps"), "add_set": t("Add set"),
+    "note": t("Add note…"), "rest": t("Rest timer"), "off": t("Off"),
+    "up": t("Move up"), "down": t("Move down"), "remove": t("Remove exercise"),
+    "remove_set": t("Remove set"), "add_n": t("Add {n}"), "add_one": t("Add 1 exercise"),
+    "pick": t("Pick exercises"), "more": t("Showing {shown} of {n}. Search to narrow it down."),
+    "none": t("No exercises match."), "need_name": t("Give the routine a name."),
+    "need_items": t("Add at least one exercise."), "discard": t("Leave without saving your changes?"),
+    "saving": t("Saving…"), "save": t("Save"), "failed": t("Couldn't save. Check your connection and try again."),
+    "types": {"normal": "", "warmup": t("W"), "drop": t("D"), "failure": t("F")},
+    "type_names": {"normal": t("Normal set"), "warmup": t("Warm-up set"), "drop": t("Drop set"), "failure": t("Set to failure")},
+  },
+}|tojson }}</script>
+<script>
+  (function () {
+    const config = document.getElementById("rxData");
+    if (!config) return;
+    const D = JSON.parse(config.textContent);
+    const T = D.text;
+    const list = document.getElementById("rxList");
+    const empty = document.getElementById("rxEmpty");
+    const hint = document.getElementById("rxHint");
+    const nameInput = document.getElementById("rxName");
+    const programSelect = document.getElementById("rxProgram");
+    const saveBtn = document.getElementById("rxSave");
+    const errorBox = document.getElementById("rxError");
+    const TYPES = ["normal", "warmup", "drop", "failure"];
+
+    const icons = {};
+    const eqLabels = {};
+    document.querySelectorAll("#rxIcons [data-eq]").forEach(function (el) { icons["eq-" + el.dataset.eq] = el.innerHTML; eqLabels[el.dataset.eq] = el.dataset.label; });
+    document.querySelectorAll("#rxIcons [data-icon]").forEach(function (el) { icons[el.dataset.icon] = el.innerHTML; });
+    const catalog = {};
+    D.rows.forEach(function (r) { catalog[r[0]] = { id: r[0], name: r[1], eq: r[2], primary: r[3], muscles: r[4] }; });
+
+    let items = (D.items || []).filter(function (i) { return catalog[i.id]; }).map(function (i) {
+      return { id: i.id, rest: i.rest || 0, note: i.note || "", sets: (i.sets || []).map(function (s) { return { kg: s.kg, reps: s.reps, type: s.type || "normal" }; }) };
+    });
+    let dirty = false;
+    function touch() { dirty = true; }
+
+    function el(tag, cls, text) {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text != null) node.textContent = text;
+      return node;
+    }
+    function num(v) { return v == null ? "" : String(v); }
+    function restText(s) { return !s ? T.off : (s >= 60 ? Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") : s + "s"); }
+
+    function setRow(item, set, si, number) {
+      const row = el("div", "ui-sets__row");
+      const badge = el("button", "ui-setno ui-setno--" + set.type, set.type === "normal" ? String(number) : T.types[set.type]);
+      badge.type = "button";
+      badge.setAttribute("aria-label", T.set + " " + (si + 1) + ": " + T.type_names[set.type]);
+      badge.addEventListener("click", function () { set.type = TYPES[(TYPES.indexOf(set.type) + 1) % TYPES.length]; touch(); render(); });
+      const kg = el("input", "ui-input ui-sets__input");
+      kg.inputMode = "decimal"; kg.value = num(set.kg); kg.placeholder = "–"; kg.setAttribute("aria-label", T.kg + " " + (si + 1));
+      kg.addEventListener("input", function () { set.kg = kg.value.trim() === "" ? null : kg.value.trim(); touch(); });
+      const reps = el("input", "ui-input ui-sets__input");
+      reps.inputMode = "numeric"; reps.value = num(set.reps); reps.placeholder = "–"; reps.setAttribute("aria-label", T.reps + " " + (si + 1));
+      reps.addEventListener("input", function () { set.reps = reps.value.trim() === "" ? null : reps.value.trim(); touch(); });
+      const remove = el("button", "ui-sets__remove");
+      remove.type = "button"; remove.innerHTML = icons.close; remove.setAttribute("aria-label", T.remove_set + " " + (si + 1));
+      remove.disabled = item.sets.length === 1;
+      remove.addEventListener("click", function () { item.sets.splice(si, 1); touch(); render(); });
+      row.append(badge, kg, reps, remove);
+      return row;
+    }
+
+    function card(item, index) {
+      const ex = catalog[item.id];
+      const node = el("article", "ui-card ui-rx");
+      const head = el("div", "ui-rx__head");
+      const ic = el("span", "ui-section__icon"); ic.innerHTML = icons["eq-" + ex.eq] || "";
+      const title = el("div", "ui-row__main");
+      title.append(el("span", "ui-row__title", ex.name), el("span", "ui-row__sub", ex.primary.map(function (m) { return D.muscles[m] || m; }).join(", ") + " · " + (eqLabels[ex.eq] || "")));
+      const menu = el("details", "ui-menu");
+      const summary = el("summary", "ui-iconbtn"); summary.innerHTML = icons.more; summary.setAttribute("aria-label", ex.name);
+      const panel = el("div", "ui-menu__panel");
+      [[T.up, index > 0, function () { items.splice(index - 1, 0, items.splice(index, 1)[0]); }],
+       [T.down, index < items.length - 1, function () { items.splice(index + 1, 0, items.splice(index, 1)[0]); }],
+       [T.remove, true, function () { items.splice(index, 1); }]].forEach(function (a, i) {
+        if (!a[1]) return;
+        const b = el("button", "ui-menu__item" + (i === 2 ? " ui-menu__item--danger" : ""), a[0]);
+        b.type = "button";
+        b.addEventListener("click", function () { menu.open = false; a[2](); touch(); render(); });
+        panel.append(b);
+      });
+      menu.append(summary, panel);
+      head.append(ic, title, menu);
+
+      const note = el("input", "ui-rx__note");
+      note.value = item.note; note.placeholder = T.note; note.maxLength = 300; note.setAttribute("aria-label", T.note);
+      note.addEventListener("input", function () { item.note = note.value; touch(); });
+
+      const rest = el("label", "ui-rx__rest");
+      rest.innerHTML = icons.clock;
+      rest.append(el("span", null, T.rest + ":"));
+      const restSel = el("select");
+      D.rest.forEach(function (s) { const o = el("option", null, restText(s)); o.value = String(s); if (s === (item.rest || 0)) o.selected = true; restSel.append(o); });
+      restSel.addEventListener("change", function () { item.rest = Number(restSel.value); touch(); });
+      rest.append(restSel);
+
+      const sets = el("div", "ui-sets");
+      const sh = el("div", "ui-sets__head");
+      sh.append(el("span", null, T.set), el("span", null, T.kg), el("span", null, T.reps), el("span"));
+      sets.append(sh);
+      let n = 0;
+      item.sets.forEach(function (s, si) { if (s.type !== "warmup") n += 1; sets.append(setRow(item, s, si, n)); });
+
+      const addSet = el("button", "ui-btn ui-btn--secondary ui-btn--sm ui-btn--block", "+ " + T.add_set);
+      addSet.type = "button";
+      addSet.addEventListener("click", function () {
+        const last = item.sets[item.sets.length - 1] || { kg: null, reps: null };
+        item.sets.push({ kg: last.kg, reps: last.reps, type: "normal" });
+        touch(); render();
+        const inputs = list.children[index].querySelectorAll(".ui-sets__row:last-child input");
+        if (inputs[0]) inputs[0].focus();
+      });
+      node.append(head, note, rest, sets, addSet);
+      return node;
+    }
+
+    function render() {
+      list.textContent = "";
+      items.forEach(function (item, i) { list.append(card(item, i)); });
+      empty.hidden = items.length > 0;
+      hint.hidden = items.length === 0;
+    }
+
+    // ----- Picker -----
+    const pickSheet = document.getElementById("pickSheet");
+    const pickSearch = document.getElementById("pickSearch");
+    const pickEquip = document.getElementById("pickEquip");
+    const pickMuscle = document.getElementById("pickMuscle");
+    const pickList = document.getElementById("pickList");
+    const pickMore = document.getElementById("pickMore");
+    const pickDone = document.getElementById("pickDone");
+    const LIMIT = 80;
+    let picked = [];
+    function fold(s) { return (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+    const hay = {};
+    D.rows.forEach(function (r) { hay[r[0]] = fold(r[1] + " " + r[2] + " " + (eqLabels[r[2]] || "") + " " + r[4].map(function (m) { return m + " " + (D.muscles[m] || ""); }).join(" ")); });
+
+    function drawPicker() {
+      const words = fold(pickSearch.value).split(/\s+/).filter(Boolean);
+      const eq = pickEquip.value, m = pickMuscle.value;
+      const found = D.rows.filter(function (r) {
+        return (!eq || r[2] === eq) && (!m || r[3].indexOf(m) !== -1) && words.every(function (w) { return hay[r[0]].indexOf(w) !== -1; });
+      });
+      pickList.textContent = "";
+      found.slice(0, LIMIT).forEach(function (r) {
+        const b = el("button", "ui-row ui-pick");
+        b.type = "button";
+        b.setAttribute("aria-pressed", String(picked.indexOf(r[0]) !== -1));
+        const ic = el("span", "ui-section__icon"); ic.innerHTML = icons["eq-" + r[2]] || "";
+        const main = el("span", "ui-row__main");
+        main.append(el("span", "ui-row__title", r[1]), el("span", "ui-row__sub", r[3].map(function (x) { return D.muscles[x] || x; }).join(", ") + " · " + (eqLabels[r[2]] || "")));
+        const check = el("span", "ui-pick__check"); check.innerHTML = icons.check;
+        b.append(ic, main, check);
+        b.addEventListener("click", function () {
+          const at = picked.indexOf(r[0]);
+          if (at === -1) picked.push(r[0]); else picked.splice(at, 1);
+          b.setAttribute("aria-pressed", String(at === -1));
+          updateDone();
+        });
+        pickList.append(b);
+      });
+      if (!found.length) pickList.append(el("div", "ui-empty", T.none));
+      pickMore.hidden = found.length <= LIMIT;
+      pickMore.textContent = T.more.replace("{shown}", LIMIT).replace("{n}", found.length);
+    }
+    function updateDone() {
+      pickDone.disabled = picked.length === 0;
+      pickDone.textContent = picked.length === 0 ? T.pick : (picked.length === 1 ? T.add_one : T.add_n.replace("{n}", picked.length));
+    }
+    let typing = 0;
+    pickSearch.addEventListener("input", function () { clearTimeout(typing); typing = setTimeout(drawPicker, 120); });
+    pickEquip.addEventListener("change", drawPicker);
+    pickMuscle.addEventListener("change", drawPicker);
+    document.getElementById("rxAdd").addEventListener("click", function () {
+      picked = [];
+      updateDone();
+      drawPicker();
+      pickSheet.classList.add("is-open");
+    });
+    pickDone.addEventListener("click", function () {
+      picked.forEach(function (id) { items.push({ id: id, rest: 0, note: "", sets: [0, 1, 2].map(function () { return { kg: null, reps: null, type: "normal" }; }) }); });
+      picked = [];
+      pickSheet.classList.remove("is-open");
+      touch();
+      render();
+      if (list.lastElementChild) list.lastElementChild.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+
+    // ----- Save -----
+    function fail(text) {
+      errorBox.querySelector("span").textContent = text;
+      errorBox.hidden = false;
+      errorBox.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    saveBtn.addEventListener("click", function () {
+      errorBox.hidden = true;
+      if (!nameInput.value.trim()) { fail(T.need_name); nameInput.focus(); return; }
+      if (!items.length) { fail(T.need_items); return; }
+      saveBtn.disabled = true;
+      saveBtn.textContent = T.saving;
+      fetch(D.save_url, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": D.csrf, "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify({ routine_id: D.routine_id, name: nameInput.value, program_id: programSelect ? programSelect.value : null, items: items }),
+      }).then(function (resp) {
+        return resp.json().catch(function () { return { ok: false }; });
+      }).then(function (data) {
+        if (!data.ok) throw new Error(data.error || T.failed);
+        dirty = false;
+        if (window.dsNavigate) window.dsNavigate(data.url, { method: "GET" }); else window.location.href = data.url;
+      }).catch(function (e) {
+        fail(e && e.message && e.message !== "Failed to fetch" ? e.message : T.failed);
+        saveBtn.disabled = false;
+        saveBtn.textContent = T.save;
+      });
+    });
+
+    // Leaving with unsaved changes asks first (the back arrow; a reload or closing the tab).
+    nameInput.addEventListener("input", touch);
+    if (programSelect) programSelect.addEventListener("change", touch);
+    const back = document.querySelector("#dsPageRoot [data-ds-back]");
+    if (back) back.addEventListener("click", function (e) {
+      if (!dirty) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dsShowConfirm(T.discard, function () { dirty = false; dsNavigate(back.getAttribute("href"), { method: "GET" }); });
+    });
+    function beforeUnload(e) { if (dirty) { e.preventDefault(); e.returnValue = ""; } }
+    window.addEventListener("beforeunload", beforeUnload);
+    window.addEventListener("ds:content-updated", function gone() {
+      if (document.body.contains(list)) return;
+      window.removeEventListener("beforeunload", beforeUnload);
+      window.removeEventListener("ds:content-updated", gone);
+    });
+
+    render();
+    if (!items.length && !D.routine_id) nameInput.focus();
+  })();
+</script>
+{% endblock %}

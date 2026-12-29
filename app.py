@@ -24,11 +24,15 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from math import ceil
 from werkzeug.utils import secure_filename
+import sys
 import time
 import uuid
 
 import i18n
 import exercise_library
+
+# training.py does "from app import ...": when this file runs as a script, let that name it too.
+sys.modules.setdefault("app", sys.modules[__name__])
 
 try:
     import pytesseract
@@ -5280,6 +5284,7 @@ def delete_client_data(client: Client):
     ChatPhoto.query.filter(
         ChatPhoto.message_id.in_(db.session.query(Message.id).filter(Message.client_id == cid))
     ).delete(synchronize_session=False)
+    training.delete_client_training(cid)
     for model in (StrengthLogEntry, Measurement, SessionLog, ClientNote,
                   Appointment, ProgressPhoto, ClientGoal, Payment, MembershipPause, Message):
         model.query.filter_by(client_id=cid).delete(synchronize_session=False)
@@ -7598,6 +7603,9 @@ def show_routes():
 def ping():
     return "PING OK"
 
+
+# Programs, routines and workouts: its routes and models register on import.
+import training  # noqa: E402
 
 # =========================
 # Start

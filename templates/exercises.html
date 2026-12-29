@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 {% from "ui.html" import icon, top %}
+{% from "train/parts.html" import lib_tabs %}
 {% set title = t("Exercises") %}
 
 {% block content %}
-{{ top(t("Exercises"), eyebrow=t("{n} exercises in 3D", n=rows|length)) }}
+{{ top(t("Your library"), eyebrow=t("{n} exercises in 3D", n=rows|length)) }}
+{{ lib_tabs(None, "exercises") }}
 
 <div class="ui-exbar">
   <div class="ui-search">

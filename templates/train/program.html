@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% from "ui.html" import icon, top, flash, csrf, button, sheet %}
+{% from "train/parts.html" import tile, chevron, routine_row with context %}
+{% set title = program.name %}
+
+{% block content %}
+{% call top(program.name, eyebrow=t("Program"), back_href=url_for('train_library', client_id=client.id, view='programs')) %}
+  {% if editable or copy_targets %}
+  <details class="ui-menu">
+    <summary class="ui-iconbtn" aria-label="{{ t('More') }}">{{ icon("more") }}</summary>
+    <div class="ui-menu__panel">
+      {% if editable %}<button type="button" class="ui-menu__item" data-ds-modal-open="renameProgramSheet">{{ icon("edit") }}{{ t("Rename") }}</button>{% endif %}
+      {% if copy_targets %}<button type="button" class="ui-menu__item" data-ds-modal-open="copyProgramSheet">{{ icon("copy") }}{{ t("Copy to a client") }}</button>{% endif %}
+      {% if editable %}
+      <div class="ui-menu__sep"></div>
+      <form action="{{ url_for('train_program_delete', client_id=client.id, program_id=program.id) }}" method="POST"
+            data-ds-confirm="{{ t('Delete {name} and its {n} routines?', name=program.name, n=routines|length) if routines else t('Delete {name}?', name=program.name) }}">
+        {{ csrf() }}
+        <button type="submit" class="ui-menu__item ui-menu__item--danger">{{ icon("trash") }}{{ t("Delete program") }}</button>
+      </form>
+      {% endif %}
+    </div>
+  </details>
+  {% endif %}
+{% endcall %}
+
+{{ flash(msg, err) }}
+
+<section class="ui-card ui-tilelist" aria-label="{{ t('Routines') }}">
+  <div class="ui-card__head">
+    <span class="ui-label">{{ t("1 routine") if routines|length == 1 else t("{n} routines", n=routines|length) }}</span>
+    {% if program.created_by == "coach" and not viewer_is_admin %}<span class="ui-muted ui-small">{{ t("From your coach") }}</span>{% endif %}
+  </div>
+  <div class="ui-rows">
+    {% if editable %}
+    <a class="ui-row ui-tilerow" href="{{ url_for('train_routine_new', client_id=client.id, program=program.id) }}" data-ds-nav>
+      {{ tile(icon_name="plus") }}
+      <span class="ui-row__main"><span class="ui-row__title">{{ t("Add routine to program") }}</span></span>
+    </a>
+    {% endif %}
+    {% for row in routines %}{{ routine_row(client, row) }}{% endfor %}
+  </div>
+</section>
+
+{% if editable %}
+{% call sheet("renameProgramSheet", t("Rename program")) %}
+  <form class="ui-form" action="{{ url_for('train_program_rename', client_id=client.id, program_id=program.id) }}" method="POST">
+    {{ csrf() }}
+    <div class="ui-field">
+      <label class="ui-field__label" for="renameProgram">{{ t("Name") }}</label>
+      <input class="ui-input" id="renameProgram" name="name" maxlength="80" required value="{{ program.name }}" autocomplete="off">
+    </div>
+    {{ button(t("Save"), type="submit", block=True) }}
+  </form>
+{% endcall %}
+{% endif %}
+
+{% if copy_targets %}
+{% call sheet("copyProgramSheet", t("Copy to a client"), t("They get their own copy of the program and its routines. Later changes here don't change their copy.")) %}
+  <form class="ui-form" action="{{ url_for('train_program_copy', client_id=client.id, program_id=program.id) }}" method="POST">
+    {{ csrf() }}
+    <select class="ui-select" name="target_id" required aria-label="{{ t('Client') }}">
+      {% for cid, label in copy_targets %}<option value="{{ cid }}">{{ label }}</option>{% endfor %}
+    </select>
+    {{ button(t("Copy"), type="submit", block=True) }}
+  </form>
+{% endcall %}
+{% endif %}
+{% endblock %}

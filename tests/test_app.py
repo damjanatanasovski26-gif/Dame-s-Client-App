@@ -25,6 +25,7 @@ os.environ.pop("DATABASE_URL", None)
 from app import app, db, ChatPhoto, add_months, get_current_plan, local_today, payment_due_date, send_due_payment_reminders, MembershipPause, Message, BudgetDay, BudgetWeek, Client, ClientGoal, ClientNote, FoodItem, FoodLogEntry, Measurement, Payment, PaymentReminderLog, PushSubscription, SessionLog, StrengthLogEntry, User, WeightReminderLog, import_capnutra_foods, seed_admin, is_probable_nutrition_label, parse_capnutra_food_rows, parse_capnutra_total_pages, parse_label_text, scan_label_file_text, seed_reference_foods
 import app as app_module
 import exercise_library
+import training
 
 
 @event.listens_for(Engine, "connect")
@@ -2401,6 +2402,109 @@ class TrainerAppTests(unittest.TestCase):
         self.assertIn("Mustafa Cihat Aykaş", page)
         self.assertIn("devteamdrew", page)
         self.assertIn("three.js authors", page)
+
+    # ----- Training library: programs and routines -----
+
+    def _save_routine(self, client_id, **body):
+        body.setdefault("name", "Chest & Back A")
+        body.setdefault("items", [{"id": "barbell-bench-press", "rest": 120, "note": "Pause",
+                                   "sets": [{"kg": "60", "reps": "10", "type": "warmup"}, {"kg": "100", "reps": 6}]}])
+        return self.client.post(f"/train/{client_id}/routines/save", json=body)
+
+    def test_train_home_opens_your_own_library(self):
+        client_id = self._create_client(name="Alice")
+        self._create_user("alice_user", "pass123", role="client", client_id=client_id)
+        self._login("alice_user", "pass123")
+        resp = self.client.get("/train", follow_redirects=False)
+        self.assertTrue(resp.headers["Location"].endswith(f"/train/{client_id}"))
+        page = self.client.get(f"/train/{client_id}").data.decode()
+        self.assertIn("Your library", page)
+        self.assertIn("Create program", page)
+        self.client.get("/logout")
+
+        self._create_user("coach", "pass123", role="admin")
+        self._login("coach", "pass123")
+        resp = self.client.get("/train", follow_redirects=False)
+        with app.app_context():
+            me = Client.query.filter(Client.owner_user_id.isnot(None)).one()
+        self.assertTrue(resp.headers["Location"].endswith(f"/train/{me.id}"))
+        self.assertIn("Alice&#39;s library", self.client.get(f"/train/{client_id}").data.decode())
+
+    def test_routine_save_validates_and_summarises(self):
+        client_id = self._create_client(name="Alice")
+        self._create_user("alice_user", "pass123", role="client", client_id=client_id)
+        self._login("alice_user", "pass123")
+
+        self.assertEqual(self._save_routine(client_id, name="  ").status_code, 400)
+        self.assertEqual(self._save_routine(client_id, items=[]).status_code, 400)
+        self.assertEqual(self._save_routine(client_id, items=[{"id": "not-real", "sets": [{}]}]).status_code, 400)
+        self.assertEqual(self._save_routine(client_id, items=[{"id": "push-up", "sets": [{"kg": "lots"}]}]).status_code, 400)
+
+        resp = self._save_routine(client_id)
+        self.assertEqual(resp.status_code, 200, resp.get_json())
+        url = resp.get_json()["url"]
+        with app.app_context():
+            routine = training.Routine.query.one()
+            self.assertEqual(routine.created_by, "client")
+            self.assertEqual(routine.items[0]["sets"], [{"kg": 60.0, "reps": 10, "type": "warmup"},
+                                                        {"kg": 100.0, "reps": 6, "type": "normal"}])
+        page = self.client.get(url).data.decode()
+        self.assertIn("Barbell Bench Press", page)
+        self.assertIn("2 sets • 6 - 10 reps • 60 - 100 kg", page)
+        self.assertIn("~5 <small>", page)  # 2 sets x (2:00 rest + 1 min work) = 6 min, rounded to 5
+
+    def test_clients_cannot_open_other_libraries_or_edit_coach_routines(self):
+        alice = self._create_client(name="Alice")
+        bob = self._create_client(name="Bob")
+        self._create_user("alice_user", "pass123", role="client", client_id=alice)
+        self._create_user("coach", "pass123", role="admin")
+        self._login("coach", "pass123")
+        self.client.post(f"/train/{alice}/programs", data={"name": "Coach split"})
+        routine_url = self._save_routine(alice).get_json()["url"]
+        routine_id = int(routine_url.rsplit("/", 1)[1])
+        self.client.get("/logout")
+
+        self._login("alice_user", "pass123")
+        self.assertEqual(self.client.get(f"/train/{bob}").status_code, 403)
+        self.assertEqual(self._save_routine(bob).status_code, 403)
+        page = self.client.get(routine_url).data.decode()
+        self.assertIn("From your coach", page)
+        self.assertNotIn("Edit routine", page)
+        self.assertEqual(self.client.get(f"{routine_url}/edit").status_code, 403)
+        self.assertEqual(self._save_routine(alice, routine_id=routine_id, name="Mine now").status_code, 403)
+        self.assertEqual(self.client.post(f"{routine_url}/delete").status_code, 403)
+        # They can still make their own copy and change that.
+        self.client.post(f"{routine_url}/duplicate")
+        with app.app_context():
+            copy = training.Routine.query.filter_by(created_by="client").one()
+            self.assertEqual(copy.name, "Chest & Back A copy")
+            copy_id = copy.id
+        self.assertEqual(self._save_routine(alice, routine_id=copy_id, name="Mine now").status_code, 200)
+
+    def test_coach_copies_programs_to_clients_and_client_delete_cleans_up(self):
+        alice = self._create_client(name="Alice")
+        bob = self._create_client(name="Bob")
+        self._create_user("coach", "pass123", role="admin")
+        self._login("coach", "pass123")
+        self.client.post(f"/train/{alice}/programs", data={"name": "Dame split"})
+        with app.app_context():
+            program_id = training.TrainingProgram.query.one().id
+        self._save_routine(alice, program_id=program_id, name="Legs")
+        self._save_routine(alice, program_id=program_id, name="Arms")
+        self.client.post(f"/train/{alice}/programs/{program_id}/copy", data={"target_id": bob})
+        with app.app_context():
+            copied = training.TrainingProgram.query.filter_by(client_id=bob).one()
+            names = [r.name for r in training.Routine.query.filter_by(program_id=copied.id).order_by(training.Routine.position)]
+            self.assertEqual(names, ["Legs", "Arms"])
+        page = self.client.get(f"/train/{bob}/programs/{copied.id}").data.decode()
+        self.assertIn("Legs", page)
+
+        self.client.post(f"/delete/{alice}")
+        with app.app_context():
+            self.assertIsNone(db.session.get(Client, alice))
+            self.assertEqual(training.Routine.query.filter_by(client_id=alice).count(), 0)
+            self.assertEqual(training.TrainingProgram.query.filter_by(client_id=alice).count(), 0)
+            self.assertEqual(training.Routine.query.filter_by(client_id=bob).count(), 2)
 
 if __name__ == "__main__":
     unittest.main()

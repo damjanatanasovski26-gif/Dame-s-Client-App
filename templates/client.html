@@ -51,8 +51,8 @@
     </details>
   {% endcall %}
   <nav class="ui-subnav" aria-label="{{ t('Sections') }}">
-    {% for key, label in (("overview", t("Overview")), ("info", t("Sessions")), ("stats", t("Progress")), ("nutrition", t("Nutrition")), ("strength", t("Strength")), ("payments", t("Payments"))) %}
-      <a href="{{ overview_url if key == 'overview' else url_for('client_profile', client_id=client.id, tab=key) }}" data-ds-nav
+    {% for key, label in (("overview", t("Overview")), ("info", t("Sessions")), ("stats", t("Progress")), ("nutrition", t("Nutrition")), ("training", t("Training")), ("strength", t("Strength")), ("payments", t("Payments"))) %}
+      <a href="{{ overview_url if key == 'overview' else (url_for('train_library', client_id=client.id) if key == 'training' else url_for('client_profile', client_id=client.id, tab=key)) }}" data-ds-nav
          class="{{ 'is-active' if tab == key }}"{% if tab == key %} aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>

@@ -1,0 +1,31 @@
+{#- Pieces shared by the training pages (library, program, routine). -#}
+{% from "ui.html" import icon %}
+
+{# Programs | Routines | Exercises, as in Lyfta's library. #}
+{% macro lib_tabs(client, active) -%}
+<nav class="ui-subnav ui-libtabs" aria-label="{{ t('Library') }}">
+  <a href="{{ (url_for('train_library', client_id=client.id, view='programs') if client else url_for('train_home', view='programs')) }}" data-ds-nav class="{{ 'is-active' if active == 'programs' }}"{% if active == 'programs' %} aria-current="page"{% endif %}>{{ t("Programs") }}</a>
+  <a href="{{ (url_for('train_library', client_id=client.id, view='routines') if client else url_for('train_home', view='routines')) }}" data-ds-nav class="{{ 'is-active' if active == 'routines' }}"{% if active == 'routines' %} aria-current="page"{% endif %}>{{ t("Routines") }}</a>
+  <a href="{{ url_for('exercise_library_page') }}" data-ds-nav class="{{ 'is-active' if active == 'exercises' }}"{% if active == 'exercises' %} aria-current="page"{% endif %}>{{ t("Exercises") }}</a>
+</nav>
+{%- endmacro %}
+
+{% macro tile(text=None, color=None, icon_name=None) -%}
+<span class="ui-tile"{% if color %} style="--tile:{{ color }}"{% endif %} aria-hidden="true">{% if icon_name %}{{ icon(icon_name, 24) }}{% else %}{{ text }}{% endif %}</span>
+{%- endmacro %}
+
+{% macro chevron() -%}
+<svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+{%- endmacro %}
+
+{# One routine in a list: colour tile with its initials, name, how many exercises. #}
+{% macro routine_row(client, row, sub=None) -%}
+<a class="ui-row ui-tilerow" href="{{ url_for('train_routine', client_id=client.id, routine_id=row.r.id) }}" data-ds-nav>
+  {{ tile(row.initials, row.color) }}
+  <span class="ui-row__main">
+    <span class="ui-row__title">{{ row.r.name }}</span>
+    <span class="ui-row__sub">{{ t("1 exercise") if row.count == 1 else t("{n} exercises", n=row.count) }}{% if sub %} · {{ sub }}{% endif %}{% if row.r.created_by == "coach" and not viewer_is_admin %} · {{ t("From your coach") }}{% endif %}</span>
+  </span>
+  {{ chevron() }}
+</a>
+{%- endmacro %}
