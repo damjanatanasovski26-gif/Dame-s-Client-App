@@ -3,6 +3,7 @@
 {% from "train/parts.html" import picker_sheet, picker_js, picker_text %}
 {% set title = t("Edit routine") if routine else t("New routine") %}
 
+{% set page_class = "ui-page--stickytop" %}
 {% block content %}
 {% call top(t("Edit routine") if routine else t("New routine"), back_href=back_href) %}
   <button type="button" class="ui-btn ui-btn--primary ui-btn--sm" id="rxSave">{{ t("Save") }}</button>

@@ -156,6 +156,21 @@
     })();
 
     (function () {
+      // The visible part of the screen, for sheets: on phones the keyboard covers the bottom of
+      // the page without resizing it (iOS always, Android Chrome by default).
+      const vv = window.visualViewport;
+      if (!vv) return;
+      const root = document.documentElement;
+      function sync() {
+        root.style.setProperty("--vv-height", vv.height + "px");
+        root.style.setProperty("--vv-top", vv.offsetTop + "px");
+      }
+      vv.addEventListener("resize", sync);
+      vv.addEventListener("scroll", sync);
+      sync();
+    })();
+
+    (function () {
       // Running workout clocks ([data-live-since], an ISO time): the bar above the menu, the library card.
       function clock(ms) {
         const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);

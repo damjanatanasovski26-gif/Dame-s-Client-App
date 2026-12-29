@@ -3,6 +3,7 @@
 {% from "train/parts.html" import picker_sheet, picker_js, picker_text %}
 {% set title = workout.name %}
 
+{% set page_class = "ui-page--stickytop" %}
 {% block content %}
 {% call top(workout.name, eyebrow=t("Workout"), back_href=back_href) %}
   <button type="button" class="ui-btn ui-btn--primary ui-btn--sm" id="woFinish">{{ t("Finish") }}</button>
@@ -92,7 +93,7 @@
   "exercise_url": url_for("exercise_detail", exercise_id="__id__", client=client.id, tab="history", back=request.path),
   "csrf": csrf_token(),
   "text": {
-    "set": t("Set"), "previous": t("Previous"), "kg": t("Kg"), "reps": t("Reps"), "add_set": t("Add set"),
+    "workout": t("Workout"), "set": t("Set"), "previous": t("Previous"), "kg": t("Kg"), "reps": t("Reps"), "add_set": t("Add set"),
     "note": t("Add note…"), "rest": t("Rest timer"), "off": t("Off"),
     "up": t("Move up"), "down": t("Move down"), "remove": t("Remove exercise"),
     "replace": t("Replace exercise"), "replace_title": t("Replace {name}"),
@@ -534,8 +535,10 @@
       });
     });
     document.getElementById("restSkip").addEventListener("click", function () { state.rest = null; persist(); tick(); });
+    const eyebrow = document.querySelector("#dsPageRoot > .ui-top .ui-top__eyebrow");
     function tick() {
       timeEl.textContent = clock(Date.now() - started);
+      if (eyebrow) eyebrow.textContent = T.workout + " · " + timeEl.textContent;
       if (!state.rest) { restBar.hidden = true; return; }
       const left = Math.ceil((state.rest.end - Date.now()) / 1000);
       if (left <= 0) {

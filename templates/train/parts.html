@@ -179,6 +179,7 @@
         single = mode && mode.onPick ? mode.onPick : null;
         title.textContent = mode && mode.title ? mode.title : defaultTitle;
         foot.hidden = Boolean(single);
+        sheet.classList.toggle("is-single", Boolean(single));
         count();
         draw();
         sheet.classList.add("is-open");

@@ -99,7 +99,7 @@ body.ui :focus-visible { outline: 3px solid var(--olive); outline-offset: 2px; }
 body.ui #dsPageRoot {
   max-width: var(--page-max);
   margin: 0 auto;
-  padding: 18px max(16px, env(safe-area-inset-right, 0px)) calc(var(--nav-h) + 28px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  padding: calc(18px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(var(--nav-h) + 28px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
   display: flex;
   flex-direction: column;
   gap: var(--gap);
@@ -347,7 +347,9 @@ body.ui .ui-select { appearance: none; background-image: url("data:image/svg+xml
 /* The confirm dialog is often opened from inside a sheet, so it always sits above sheets. */
 #dsConfirmModal { z-index: 1100; }
 .ui-sheet-backdrop {
-  position: fixed; inset: 0; z-index: 1000;
+  /* Sized to the visible part of the screen (--vv-*, set from visualViewport in base.html), so a
+     sheet sits above the on-screen keyboard instead of under it. */
+  position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100%); z-index: 1000;
   background: rgba(42, 39, 25, .42);
   display: flex; align-items: flex-end; justify-content: center;
   opacity: 0; visibility: hidden; pointer-events: none;
@@ -356,7 +358,8 @@ body.ui .ui-select { appearance: none; background-image: url("data:image/svg+xml
 .ui-sheet-backdrop.is-open { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 200ms ease; }
 .ui-sheet {
   width: 100%; max-width: var(--page-max);
-  max-height: 92vh; max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain;
+  max-height: 92vh; max-height: 92dvh; max-height: calc(var(--vv-height, 100dvh) * .92);
+  overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
   background: var(--paper);
   border-radius: 26px 26px 0 0;
   box-shadow: var(--shadow-sheet);
@@ -582,7 +585,7 @@ body.ui .ui-subhead { font-size: 22px; margin-top: 8px; }
 .ui-bday .ui-bar { height: 5px; }
 .ui-bday.is-today .ui-row__title { color: var(--olive); }
 .ui-bday__form { display: flex; gap: 6px; align-items: center; margin: 0; }
-body.ui .ui-bday__form .ui-input { width: 92px; min-height: 38px; padding: 6px 10px; font-size: 15px; text-align: right; font-variant-numeric: tabular-nums; }
+body.ui .ui-bday__form .ui-input { width: 92px; min-height: 38px; padding: 6px 10px; font-size: 16px; text-align: right; font-variant-numeric: tabular-nums; }
 .ui-bday__form .ui-btn--sm { width: 38px; padding: 0; }
 .ui-bday__clear { margin: 0; }
 .just-saved { animation: ui-flash 700ms ease; }
@@ -930,11 +933,15 @@ body.ui .ui-rx__title { font-family: var(--font-display); font-size: 22px; font-
 .ui-rx__head .ui-iconbtn { border: 0; width: 38px; height: 38px; }
 body.ui .ui-rx__note {
   width: 100%; border: 0; border-bottom: 1px dashed var(--line-strong); background: transparent;
-  padding: 6px 0; font: inherit; font-size: 14px; color: var(--ink);
+  padding: 6px 0; font: inherit; font-size: 16px; color: var(--ink);
 }
 body.ui .ui-rx__note:focus { outline: none; border-bottom-color: var(--olive); }
 .ui-rx__rest { display: inline-flex; align-items: center; gap: 6px; color: var(--olive); font-size: 14px; font-weight: 700; }
-.ui-rx__rest select { border: 0; background: transparent; color: inherit; font: inherit; padding: 4px 2px; cursor: pointer; }
+.ui-rx__rest select {
+  -webkit-appearance: none; appearance: none; border: 0; border-radius: 8px; cursor: pointer;
+  color: inherit; font: inherit; font-size: 16px; padding: 4px 22px 4px 4px;
+  background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%234A4426' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 4px center;
+}
 .ui-sets { display: grid; gap: 6px; }
 .ui-sets__head, .ui-sets__row { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr) 36px; gap: 8px; align-items: center; }
 .ui-sets__head span { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; text-align: center; }
@@ -951,9 +958,18 @@ body.ui .ui-sets__input { min-height: 40px; padding: 6px 8px; text-align: center
 .ui-sets__remove:disabled { opacity: .35; cursor: default; }
 
 /* Exercise picker */
-.ui-picker { height: 92vh; height: 92dvh; }
-.ui-picker__list { flex: 1; min-height: 0; }
-.ui-picker__foot { position: sticky; bottom: calc(-22px - env(safe-area-inset-bottom, 0px)); margin: 0 -20px calc(-22px - env(safe-area-inset-bottom, 0px)); padding: 12px 20px calc(16px + env(safe-area-inset-bottom, 0px)); background: var(--paper); border-top: 1px solid var(--line); }
+.ui-sheet.ui-picker {
+  height: 92vh; height: 92dvh; height: calc(var(--vv-height, 100dvh) * .92);
+  overflow: hidden; gap: 12px; padding-bottom: 0;
+}
+.ui-picker > * { flex: none; }
+.ui-picker .ui-picker__list {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  margin: 0 -20px; padding: 0 20px 12px;
+}
+.ui-picker:has(.ui-picker__foot[hidden]) .ui-picker__list { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+.ui-picker #pickMore { margin: -4px 0 0; }
+.ui-picker__foot { margin: 0 -20px; padding: 12px 20px calc(14px + env(safe-area-inset-bottom, 0px)); background: var(--paper); border-top: 1px solid var(--line); }
 .ui-pick__check { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--line-strong); display: grid; place-items: center; color: transparent; }
 .ui-pick[aria-pressed="true"] .ui-pick__check { background: var(--olive); border-color: var(--olive); color: var(--olive-ink); }
 .ui-pick[aria-pressed="true"] .ui-row__title { color: var(--olive); }
@@ -1140,3 +1156,15 @@ body.ui .ui-wdone h2 { color: var(--olive-ink); margin: 0 0 6px; font-family: va
 .ui-rx__head { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; border-radius: 12px; transition: background-color 550ms ease; }
 .ui-rx__head.is-holding { background: var(--khaki-tint); }
 .ui-whint { margin-top: -4px; text-align: center; }
+
+/* Editor and live workout: the header (Save / Finish) stays on screen while you scroll. */
+body.ui.ui-page--stickytop #dsPageRoot > .ui-top {
+  position: sticky; top: 0; z-index: 20;
+  margin: calc(-18px - env(safe-area-inset-top, 0px)) -16px 0;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
+  background: rgba(244, 239, 227, .96); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+body.ui.ui-page--stickytop .ui-wstats { position: static; box-shadow: none; }
+.ui-picker .ui-picker__list > * { flex-shrink: 0; }
+.ui-picker-single, #pickSheet.is-single .ui-pick__check { display: none; }
