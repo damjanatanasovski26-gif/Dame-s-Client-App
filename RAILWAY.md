@@ -38,6 +38,29 @@ Optional push reminders:
 - Schedule `python -m flask --app app send-weight-reminders` every day at 12:00 PM in your preferred timezone. It sends: "Please log your weight for the day."
 - Clients must log in on their phone, open Payments, and tap **Enable Reminders** on that device. The same device subscription receives both payment and weight reminders.
 
+3D exercise library (TalkToFit, about 300 MB of 3D files kept in a storage bucket, not in the database):
+1. In the project canvas: **+ New → Bucket**. Name it e.g. `exercise-data`.
+2. Upload the files once, from your PC (needs the bucket's **full-access** keys from its Credentials tab):
+   ```bash
+   git clone --depth 1 https://github.com/cihataykas/talktofit-3d-exercises.git ../talktofit
+   # put these four in .env (never commit it): EXERCISE_S3_BUCKET, EXERCISE_S3_ENDPOINT,
+   # EXERCISE_S3_ACCESS_KEY_ID, EXERCISE_S3_SECRET_ACCESS_KEY
+   python scripts/upload_exercise_data.py ../talktofit --cors https://<your app domain>
+   ```
+   `--cors` lists every address the app is opened on (custom domain and the `.up.railway.app` one). Re-running skips files already uploaded.
+3. In the **app service** variables, reference the bucket with its **read-only** keys (the app only reads):
+   - `EXERCISE_S3_BUCKET=${{exercise-data.BUCKET}}`
+   - `EXERCISE_S3_ENDPOINT=${{exercise-data.ENDPOINT}}`
+   - `EXERCISE_S3_REGION=${{exercise-data.REGION}}`
+   - `EXERCISE_S3_ACCESS_KEY_ID=${{exercise-data.READ_ONLY_ACCESS_KEY_ID}}`
+   - `EXERCISE_S3_SECRET_ACCESS_KEY=${{exercise-data.READ_ONLY_SECRET_ACCESS_KEY}}`
+   - `EXERCISE_S3_URL_STYLE=path` only if the bucket's Credentials tab says to use path-style URLs.
+
+   Without these the library still works, and the 3D viewer says the models aren't set up.
+   The catalog (names, muscles, form mistakes) is in `exercise_library/catalog.json`; rebuild it with
+   `python scripts/build_exercise_catalog.py ../talktofit` when TalkToFit adds exercises. New 3D files
+   go under a new `EXERCISE_S3_PREFIX` (default `talktofit/v1`) so phones don't keep old cached copies.
+
 ## 3) Build/start
 Railway should build from the included `Dockerfile`.
 That image installs:

@@ -46,6 +46,21 @@
 {%- elif name == "chart" %}<path d="M4 20h16M7 16v-5M12 16V7M17 16v-8"/>
 {%- elif name == "chat" %}<path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.2A8 8 0 1 1 20 12Z"/>
 {%- elif name == "barcode" %}<path d="M4 6v12M8 6v12M11 6v12M15 6v12M18 6v12M20 6v12"/>
+{%- elif name == "down" %}<path d="m6 9 6 6 6-6"/>
+{%- elif name == "rotate" %}<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>
+{#- Equipment, for the exercise library #}
+{%- elif name == "eq-barbell" %}<path d="M6 7v10M18 7v10M3 9.5v5M21 9.5v5M6 12h12"/>
+{%- elif name == "eq-dumbbell" %}<rect x="3" y="8" width="4.5" height="8" rx="1.2"/><rect x="16.5" y="8" width="4.5" height="8" rx="1.2"/><path d="M7.5 12h9"/>
+{%- elif name == "eq-kettlebell" %}<path d="M9 8.5a3 3 0 0 1 6 0"/><path d="M7.5 8.5h9l1.3 5.2A5 5 0 0 1 13 20h-2a5 5 0 0 1-4.8-6.3Z"/>
+{%- elif name == "eq-cable" %}<circle cx="12" cy="4.5" r="2"/><path d="M12 6.5v8.5"/><path d="M8 15h8l-1.2 5H9.2Z"/>
+{%- elif name == "eq-machine" %}<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h6"/>
+{%- elif name == "eq-smith" %}<path d="M5 3v18M19 3v18M3 21h18M3 10h18"/>
+{%- elif name == "eq-plate" %}<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.2"/>
+{%- elif name == "eq-band" %}<path d="M5 18c0-7.5 3.5-12 7-12s7 4.5 7 12"/><path d="M3 18h4M17 18h4"/>
+{%- elif name == "eq-suspension" %}<path d="M12 3v4M12 7 7.5 17M12 7l4.5 10"/><path d="M5 17h5M14 17h5"/>
+{%- elif name == "eq-cardio" %}<path d="M3 12h4l2.2-5 4.2 10 2.2-5H21"/>
+{%- elif name == "eq-bodyweight" %}<circle cx="12" cy="4.5" r="2"/><path d="M5 9h14M12 9v6M12 15l-3.5 6M12 15l3.5 6"/>
+{%- elif name == "eq-other" %}<circle cx="12" cy="12" r="8.5"/><path d="M4 9.5h16M4 14.5h16"/>
 {%- endif -%}
 </svg>
 {%- endmacro %}

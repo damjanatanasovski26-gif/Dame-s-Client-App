@@ -18,3 +18,5 @@ tzdata==2025.3
 rapidocr==3.10.1
 onnxruntime==1.32.0
 cryptography==50.0.2
+# TalkToFit 3D exercise files are served from a Railway storage bucket (see exercise_library.py)
+boto3==1.45.9

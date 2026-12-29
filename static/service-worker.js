@@ -1,4 +1,8 @@
-const CACHE_NAME = "trainer-app-v53";
+const CACHE_NAME = "trainer-app-v54";
+// 3D exercise files (TalkToFit): kept across app updates, since they never change under one
+// address. A new data version gets a new address (EXERCISE_S3_PREFIX) and a new cache name.
+const EXERCISE_CACHE = "exercise-data-v1";
+const EXERCISE_CACHE_MAX = 400;
 const APP_SHELL = [
   "/manifest.webmanifest?v=5",
   "/static/images/coach.png",
@@ -19,7 +23,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== EXERCISE_CACHE).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -36,6 +40,11 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(req, { cache: "no-store" }).catch(() => caches.match("/static/offline.html"))
     );
+    return;
+  }
+
+  if (url.origin === self.location.origin && url.pathname.startsWith("/exercise-data/")) {
+    event.respondWith(exerciseFile(req));
     return;
   }
 
@@ -62,6 +71,29 @@ self.addEventListener("fetch", (event) => {
     fetch(req).catch(() => caches.match(req))
   );
 });
+
+// Cache first. The app answers with a redirect to the storage bucket; the file is kept under
+// the app's own address, so it is found again whatever signed link the bucket gave.
+async function exerciseFile(req) {
+  const cache = await caches.open(EXERCISE_CACHE);
+  const key = new URL(req.url).pathname;
+  const cached = await cache.match(key);
+  if (cached) return cached;
+  const res = await fetch(req);
+  if (res.ok && (res.type === "basic" || res.type === "cors")) {
+    await cache.put(key, res.clone()).catch(() => {});
+    trimExerciseCache(cache);
+  }
+  return res;
+}
+
+async function trimExerciseCache(cache) {
+  const keys = await cache.keys();
+  // Oldest first: drop the earliest entries once there are too many.
+  for (const old of keys.slice(0, Math.max(0, keys.length - EXERCISE_CACHE_MAX))) {
+    await cache.delete(old);
+  }
+}
 
 self.addEventListener("push", (event) => {
   let payload = {};

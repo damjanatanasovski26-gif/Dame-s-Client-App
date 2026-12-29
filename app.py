@@ -28,6 +28,7 @@ import time
 import uuid
 
 import i18n
+import exercise_library
 
 try:
     import pytesseract
@@ -158,6 +159,9 @@ if os.environ.get("TRUST_PROXY", "1").lower() in ("1", "true", "yes", "on"):
 
 db = SQLAlchemy(app)
 migrate = Migrate(app, db)
+
+# TalkToFit 3D exercise files: a storage bucket in production, a local folder in development.
+app.config.setdefault("EXERCISE_STORAGE", exercise_library.ExerciseStorage.from_env())
 
 
 @app.route("/manifest.webmanifest")
@@ -476,7 +480,7 @@ def return_to_overview(resp):
 
 @app.after_request
 def apply_security_headers(resp):
-    if request.endpoint not in ("static", "pwa_manifest", "pwa_service_worker"):
+    if request.endpoint not in ("static", "pwa_manifest", "pwa_service_worker", "exercise_asset"):
         content_type = resp.headers.get("Content-Type", "")
         if resp.status_code in (301, 302, 303, 307, 308) or "text/html" in content_type:
             resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -490,13 +494,16 @@ def apply_security_headers(resp):
     resp.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=(self)"  # camera: barcode scanner
     if app.config.get("SESSION_COOKIE_SECURE"):
         resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    # The 3D viewer's files come from the exercise bucket by redirect; the browser checks
+    # the bucket's origin against connect-src (clips) and img-src (body textures).
+    bucket_origins = "".join(" " + o for o in app.config["EXERCISE_STORAGE"].csp_origins())
     csp = (
         "default-src 'self'; "
         "script-src 'self' 'unsafe-inline'; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
-        "img-src 'self' data:; "
-        "connect-src 'self'; "
+        f"img-src 'self' data:{bucket_origins}; "
+        f"connect-src 'self'{bucket_origins}; "
         "frame-ancestors 'none'; "
         "base-uri 'self'; "
         "form-action 'self'"
@@ -6372,6 +6379,100 @@ def strength_poster_png(client_id):
     image_data = render_strength_poster_png(client.name, poster)
     filename = f"{secure_filename(client.name or 'client')}_strength_poster.png"
     return send_file(image_data, mimetype="image/png", as_attachment=True, download_name=filename)
+
+
+# =========================
+# Exercise library: TalkToFit 3D exercises (see exercise_library.py)
+# =========================
+def exercise_storage():
+    return app.config["EXERCISE_STORAGE"]
+
+
+def exercise_card(e):
+    """What a list row or a "similar" row shows about an exercise."""
+    return {
+        "id": e["id"],
+        "name": e["name"],
+        "equipment": e["equipment"],
+        "equipment_label": t(exercise_library.EQUIPMENT[e["equipment"]]),
+        "primary_label": ", ".join(t(m) for m in e["primary"]),
+    }
+
+
+def similar_exercises(exercise, limit=6):
+    """Same movement and the same main muscle first, then the same main muscle elsewhere."""
+    main = exercise["primary"][0]
+    scored = []
+    for other in exercise_library.all_exercises():
+        if other["id"] == exercise["id"] or main not in other["primary"]:
+            continue
+        score = (other["category"] == exercise["category"]) * 2 + (other["equipment"] != exercise["equipment"])
+        scored.append((-score, other["name"].lower(), other))
+    return [exercise_card(o) for _, _, o in sorted(scored, key=lambda s: s[:2])[:limit]]
+
+
+@app.route("/exercises")
+@login_required
+def exercise_library_page():
+    exercises = exercise_library.all_exercises()
+    # Compact rows for the in-page search: id, name, equipment, primary muscles, all muscles.
+    rows = [[e["id"], e["name"], e["equipment"], e["primary"], [m["name"] for m in e["muscles"]]] for e in exercises]
+    used_equipment = {e["equipment"] for e in exercises}
+    return render_template(
+        "exercises.html",
+        nav="train",
+        rows=rows,
+        muscle_options=[(m, t(m)) for m in exercise_library.MUSCLES],
+        equipment_options=[(k, t(v)) for k, v in exercise_library.EQUIPMENT.items() if k in used_equipment],
+    )
+
+
+@app.route("/exercises/<exercise_id>")
+@login_required
+def exercise_detail(exercise_id):
+    exercise = exercise_library.get_exercise(exercise_id)
+    if not exercise:
+        abort(404)
+    muscles = [
+        {"name": m["name"], "label": t(m["name"]), "share": m["share"], "primary": m["name"] in exercise["primary"]}
+        for m in exercise["muscles"]
+    ]
+    return render_template(
+        "exercise.html",
+        nav="train",
+        exercise=exercise,
+        category_label=t(exercise_library.CATEGORIES[exercise["category"]]),
+        equipment_label=t(exercise_library.EQUIPMENT[exercise["equipment"]]),
+        muscles=muscles,
+        similar=similar_exercises(exercise),
+        models_ready=exercise_storage().mode is not None,
+        data_base=url_for("exercise_asset", path=""),
+    )
+
+
+@app.route("/exercise-data/", defaults={"path": ""})
+@app.route("/exercise-data/<path:path>")
+@login_required
+def exercise_asset(path):
+    """One 3D file of the viewer: a redirect to the bucket, or the file from a local folder."""
+    if not exercise_library.asset_path_ok(path):
+        abort(404)
+    storage = exercise_storage()
+    if storage.mode == "s3":
+        resp = redirect(storage.signed_url(path), code=302)
+        resp.headers["Cache-Control"] = f"private, max-age={storage.REDIRECT_MAX_AGE}"
+        return resp
+    full = storage.local_file(path)
+    if not full:
+        abort(404)
+    ext = os.path.splitext(path)[1]
+    return send_file(full, mimetype=exercise_library.CONTENT_TYPES[ext], max_age=86400, conditional=True)
+
+
+@app.route("/licenses")
+@login_required
+def licenses_page():
+    return render_template("licenses.html", licenses=exercise_library.license_texts(), source=exercise_library.catalog_source())
 
 
 @app.route("/client/<int:client_id>/change-password", methods=["POST"], endpoint="change_client_password")

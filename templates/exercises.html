@@ -1,0 +1,230 @@
+{% extends "base.html" %}
+{% from "ui.html" import icon, top %}
+{% set title = t("Exercises") %}
+
+{% block content %}
+{{ top(t("Exercises"), eyebrow=t("{n} exercises in 3D", n=rows|length)) }}
+
+<div class="ui-exbar">
+  <div class="ui-search">
+    {{ icon("search") }}
+    <input class="ui-input" type="search" id="exSearch" placeholder="{{ t('Search exercises') }}" autocomplete="off" enterkeyhint="search" aria-label="{{ t('Search exercises') }}">
+  </div>
+  <div class="ui-exfilters">
+    <button type="button" class="ui-filter" id="exEquipBtn" data-ds-modal-open="exEquipSheet" aria-haspopup="dialog">
+      <span data-filter-label>{{ t("All equipment") }}</span>{{ icon("down", 16) }}
+    </button>
+    <button type="button" class="ui-filter" id="exMuscleBtn" data-ds-modal-open="exMuscleSheet" aria-haspopup="dialog">
+      <span data-filter-label>{{ t("All muscles") }}</span>{{ icon("down", 16) }}
+    </button>
+  </div>
+</div>
+
+<div class="ui-card__head">
+  <span class="ui-label" id="exCount" aria-live="polite"></span>
+  <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" id="exClear" hidden>{{ t("Clear filters") }}</button>
+</div>
+
+<section class="ui-card ui-exlist" aria-labelledby="exCount">
+  <div class="ui-rows" id="exList"></div>
+  <div class="ui-empty" id="exEmpty" hidden>{{ icon("search") }}<span>{{ t("No exercises match. Try another word or clear the filters.") }}</span></div>
+  <div id="exMore" aria-hidden="true"></div>
+</section>
+
+<div id="exEquipSheet" class="ui-sheet-backdrop" data-ds-modal>
+  <div class="ui-sheet" role="dialog" aria-modal="true" aria-labelledby="exEquipSheet-title">
+    <div class="ui-sheet__grabber"></div>
+    <div class="ui-sheet__head">
+      <h2 class="ui-sheet__title" id="exEquipSheet-title">{{ t("Equipment") }}</h2>
+      <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-close>{{ t("Cancel") }}</button>
+    </div>
+    <div class="ui-rows ui-options" data-filter="eq">
+      <button type="button" class="ui-row" data-value="" data-ds-modal-close>
+        <span class="ui-section__icon">{{ icon("strength") }}</span>
+        <span class="ui-row__main"><span class="ui-row__title">{{ t("All equipment") }}</span></span>
+        <span class="ui-options__check">{{ icon("check", 18) }}</span>
+      </button>
+      {% for key, label in equipment_options %}
+      <button type="button" class="ui-row" data-value="{{ key }}" data-ds-modal-close>
+        <span class="ui-section__icon">{{ icon("eq-" ~ key) }}</span>
+        <span class="ui-row__main"><span class="ui-row__title">{{ label }}</span></span>
+        <span class="ui-options__check">{{ icon("check", 18) }}</span>
+      </button>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<div id="exMuscleSheet" class="ui-sheet-backdrop" data-ds-modal>
+  <div class="ui-sheet" role="dialog" aria-modal="true" aria-labelledby="exMuscleSheet-title">
+    <div class="ui-sheet__grabber"></div>
+    <div class="ui-sheet__head">
+      <h2 class="ui-sheet__title" id="exMuscleSheet-title">{{ t("Muscle") }}</h2>
+      <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-close>{{ t("Cancel") }}</button>
+    </div>
+    <p class="ui-sheet__text">{{ t("Shows exercises where this muscle does the main work.") }}</p>
+    <div class="ui-rows ui-options" data-filter="m">
+      <button type="button" class="ui-row" data-value="" data-ds-modal-close>
+        <span class="ui-row__main"><span class="ui-row__title">{{ t("All muscles") }}</span></span>
+        <span class="ui-options__check">{{ icon("check", 18) }}</span>
+      </button>
+      {% for key, label in muscle_options %}
+      <button type="button" class="ui-row" data-value="{{ key }}" data-ds-modal-close>
+        <span class="ui-row__main"><span class="ui-row__title">{{ label }}</span></span>
+        <span class="ui-options__check">{{ icon("check", 18) }}</span>
+      </button>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+{# Icons and labels the list script copies into each row. #}
+<div hidden id="exIcons">
+  {% for key, label in equipment_options %}<span data-eq="{{ key }}" data-label="{{ label }}">{{ icon("eq-" ~ key) }}</span>{% endfor %}
+</div>
+<script type="application/json" id="exData">{{ rows|tojson }}</script>
+<script type="application/json" id="exMuscleNames">{{ dict(muscle_options)|tojson }}</script>
+<script>
+  (function () {
+    const list = document.getElementById("exList");
+    if (!list) return;
+    const rows = JSON.parse(document.getElementById("exData").textContent);
+    const muscleNames = JSON.parse(document.getElementById("exMuscleNames").textContent);
+    const search = document.getElementById("exSearch");
+    const count = document.getElementById("exCount");
+    const empty = document.getElementById("exEmpty");
+    const more = document.getElementById("exMore");
+    const clear = document.getElementById("exClear");
+    const detailBase = {{ url_for("exercise_detail", exercise_id="__id__")|tojson }};
+    const countText = {{ t("{n} exercises")|tojson }};
+    const oneText = {{ t("1 exercise")|tojson }};
+    const STORE = "exLibrary";
+    const BATCH = 60;
+
+    const icons = {};
+    const eqLabels = {};
+    document.querySelectorAll("#exIcons [data-eq]").forEach(function (el) {
+      icons[el.dataset.eq] = el.innerHTML;
+      eqLabels[el.dataset.eq] = el.dataset.label;
+    });
+
+    // Search matches every word against the name, the equipment and the muscles, in English and
+    // in the chosen language, ignoring case and accents.
+    function fold(s) { return (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+    const items = rows.map(function (r) {
+      const muscles = r[4].map(function (m) { return m + " " + (muscleNames[m] || ""); }).join(" ");
+      return {
+        id: r[0], name: r[1], eq: r[2], primary: r[3],
+        sub: r[3].map(function (m) { return muscleNames[m] || m; }).join(", ") + " · " + (eqLabels[r[2]] || r[2]),
+        hay: fold(r[1] + " " + r[2] + " " + (eqLabels[r[2]] || "") + " " + muscles),
+      };
+    });
+
+    let saved = {};
+    try { saved = JSON.parse(sessionStorage.getItem(STORE) || "{}"); } catch (e) { saved = {}; }
+    const state = { q: saved.q || "", eq: saved.eq || "", m: saved.m || "" };
+    let shown = [];
+    let drawn = 0;
+    search.value = state.q;
+
+    function save(extra) {
+      try { sessionStorage.setItem(STORE, JSON.stringify(Object.assign({}, state, extra || {}))); } catch (e) { /* private mode */ }
+    }
+
+    function rowHtml(item) {
+      const a = document.createElement("a");
+      a.className = "ui-row";
+      a.href = detailBase.replace("__id__", item.id);
+      a.setAttribute("data-ds-nav", "");
+      a.innerHTML = '<span class="ui-section__icon"></span><span class="ui-row__main"><span class="ui-row__title"></span><span class="ui-row__sub"></span></span>'
+        + '<svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+      a.firstChild.innerHTML = icons[item.eq] || "";
+      a.querySelector(".ui-row__title").textContent = item.name;
+      a.querySelector(".ui-row__sub").textContent = item.sub;
+      return a;
+    }
+
+    const lazy = "IntersectionObserver" in window;
+
+    function drawMore() {
+      const frag = document.createDocumentFragment();
+      shown.slice(drawn, drawn + BATCH).forEach(function (item) { frag.appendChild(rowHtml(item)); });
+      list.appendChild(frag);
+      drawn = Math.min(shown.length, drawn + BATCH);
+    }
+
+    function markOptions(filter, value) {
+      document.querySelectorAll('.ui-options[data-filter="' + filter + '"] [data-value]').forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.dataset.value === value));
+      });
+    }
+
+    function setButton(id, label, active) {
+      const btn = document.getElementById(id);
+      btn.querySelector("[data-filter-label]").textContent = label;
+      btn.classList.toggle("is-active", active);
+    }
+
+    function apply() {
+      const words = fold(state.q).split(/\s+/).filter(Boolean);
+      shown = items.filter(function (item) {
+        if (state.eq && item.eq !== state.eq) return false;
+        if (state.m && item.primary.indexOf(state.m) === -1) return false;
+        return words.every(function (w) { return item.hay.indexOf(w) !== -1; });
+      });
+      list.textContent = "";
+      drawn = 0;
+      drawMore();
+      while (!lazy && drawn < shown.length) drawMore();
+      empty.hidden = shown.length > 0;
+      count.textContent = shown.length === 1 ? oneText : countText.replace("{n}", shown.length);
+      clear.hidden = !(state.q || state.eq || state.m);
+      setButton("exEquipBtn", state.eq ? eqLabels[state.eq] : {{ t("All equipment")|tojson }}, Boolean(state.eq));
+      setButton("exMuscleBtn", state.m ? (muscleNames[state.m] || state.m) : {{ t("All muscles")|tojson }}, Boolean(state.m));
+      markOptions("eq", state.eq);
+      markOptions("m", state.m);
+      save();
+    }
+
+    let typing = 0;
+    search.addEventListener("input", function () {
+      clearTimeout(typing);
+      typing = setTimeout(function () { state.q = search.value.trim(); apply(); }, 120);
+    });
+    document.querySelectorAll(".ui-options[data-filter]").forEach(function (group) {
+      group.addEventListener("click", function (e) {
+        const option = e.target.closest("[data-value]");
+        if (!option) return;
+        state[group.dataset.filter] = option.dataset.value;
+        apply();
+        window.scrollTo(0, 0);
+      });
+    });
+    clear.addEventListener("click", function () {
+      state.q = state.eq = state.m = "";
+      search.value = "";
+      apply();
+    });
+    // Remember where the list was, so the back arrow on an exercise lands on the same row.
+    list.addEventListener("click", function (e) {
+      if (e.target.closest("a")) save({ y: window.scrollY, n: drawn });
+    });
+
+    if (lazy) {
+      const io = new IntersectionObserver(function (entries) {
+        if (entries.some(function (en) { return en.isIntersecting; }) && drawn < shown.length) drawMore();
+      }, { rootMargin: "600px" });
+      io.observe(more);
+      window.addEventListener("ds:content-updated", function stop() {
+        if (!document.body.contains(more)) { io.disconnect(); window.removeEventListener("ds:content-updated", stop); }
+      });
+    }
+
+    apply();
+    if (saved.y) {
+      while (drawn < Math.min(saved.n || 0, shown.length)) drawMore();
+      requestAnimationFrame(function () { window.scrollTo(0, saved.y); });
+    }
+  })();
+</script>
+{% endblock %}

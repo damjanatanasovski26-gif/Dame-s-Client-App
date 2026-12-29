@@ -1,6 +1,7 @@
 import base64
 import io
 import os
+import shutil
 import tempfile
 import unittest
 from datetime import date, datetime, timedelta, timezone
@@ -23,6 +24,7 @@ os.environ.pop("DATABASE_URL", None)
 
 from app import app, db, ChatPhoto, add_months, get_current_plan, local_today, payment_due_date, send_due_payment_reminders, MembershipPause, Message, BudgetDay, BudgetWeek, Client, ClientGoal, ClientNote, FoodItem, FoodLogEntry, Measurement, Payment, PaymentReminderLog, PushSubscription, SessionLog, StrengthLogEntry, User, WeightReminderLog, import_capnutra_foods, seed_admin, is_probable_nutrition_label, parse_capnutra_food_rows, parse_capnutra_total_pages, parse_label_text, scan_label_file_text, seed_reference_foods
 import app as app_module
+import exercise_library
 
 
 @event.listens_for(Engine, "connect")
@@ -2255,6 +2257,150 @@ class TrainerAppTests(unittest.TestCase):
             self.assertIsNotNone(food)
             self.assertIsNone(food.client_id)
             self.assertEqual(FoodLogEntry.query.filter_by(client_id=b_id).count(), 1)
+
+    # ----- Exercise library (TalkToFit 3D exercises) -----
+
+    def _with_storage(self, storage):
+        previous = app.config["EXERCISE_STORAGE"]
+        app.config["EXERCISE_STORAGE"] = storage
+        self.addCleanup(app.config.__setitem__, "EXERCISE_STORAGE", previous)
+
+    def test_exercise_catalog_is_complete(self):
+        exercises = exercise_library.all_exercises()
+        self.assertGreaterEqual(len(exercises), 680)
+        self.assertEqual(len({e["id"] for e in exercises}), len(exercises))
+        for e in exercises:
+            self.assertIn(e["equipment"], exercise_library.EQUIPMENT, e["id"])
+            self.assertIn(e["category"], exercise_library.CATEGORIES, e["id"])
+            self.assertTrue(e["muscles"] and e["primary"], e["id"])
+            for m in e["muscles"]:
+                self.assertIn(m["name"], exercise_library.MUSCLES, e["id"])
+            for sex in ("male", "female"):
+                self.assertTrue(exercise_library.asset_path_ok(f"clips/{e['id']}-{sex}.bin"), e["id"])
+        bench = exercise_library.get_exercise("barbell-bench-press")
+        self.assertEqual((bench["equipment"], bench["category"]), ("barbell", "bench"))
+
+    def test_exercise_pages_need_login(self):
+        for path in ("/exercises", "/exercises/barbell-bench-press", "/exercise-data/skins/male.jpg", "/licenses"):
+            resp = self.client.get(path, follow_redirects=False)
+            self.assertEqual(resp.status_code, 302, path)
+            self.assertIn("/login", resp.headers.get("Location", ""), path)
+
+    def test_exercise_library_for_client_and_coach(self):
+        client_id = self._create_client(name="Alice")
+        self._create_user("alice_user", "pass123", role="client", client_id=client_id)
+        self._create_user("coach", "pass123", role="admin")
+        for username in ("alice_user", "coach"):
+            self._login(username, "pass123")
+            page = self.client.get("/exercises").data.decode()
+            self.assertIn('"barbell-bench-press"', page)
+            self.assertIn('href="/exercises"', page)  # the Train tab in the bottom bar
+            self.assertIn("All equipment", page)
+            self.client.get("/logout")
+
+    def test_exercise_detail_page(self):
+        self._with_storage(exercise_library.ExerciseStorage())
+        client_id = self._create_client(name="Alice")
+        self._create_user("alice_user", "pass123", role="client", client_id=client_id)
+        self._login("alice_user", "pass123")
+
+        page = self.client.get("/exercises/barbell-bench-press").data.decode()
+        self.assertIn("Barbell Bench Press", page)
+        self.assertIn("Muscles worked", page)
+        self.assertIn("Form check", page)
+        self.assertIn("Similar exercises", page)
+        # No storage configured: the page says so and loads no 3D player.
+        self.assertIn("3D models aren&#39;t set up yet.", page)
+        self.assertNotIn("ttf-player.js", page)
+        self.assertEqual(self.client.get("/exercises/not-an-exercise").status_code, 404)
+
+        self.client.set_cookie("lang", "mk")
+        page = self.client.get("/exercises/barbell-bench-press").data.decode()
+        self.assertIn("Мускули што работат", page)
+        self.assertIn("Шипка", page)
+
+    def test_similar_exercises_share_the_main_muscle(self):
+        bench = exercise_library.get_exercise("barbell-bench-press")
+        with app.test_request_context():
+            similar = app_module.similar_exercises(bench)
+        self.assertTrue(similar)
+        self.assertNotIn("barbell-bench-press", [s["id"] for s in similar])
+        for s in similar:
+            self.assertIn(bench["primary"][0], exercise_library.get_exercise(s["id"])["primary"])
+
+    def test_exercise_assets_from_a_local_folder(self):
+        data_dir = tempfile.mkdtemp(prefix="ttf_data_")
+        self.addCleanup(shutil.rmtree, data_dir, True)
+        os.makedirs(os.path.join(data_dir, "skins"))
+        with open(os.path.join(data_dir, "skins", "male.jpg"), "wb") as fh:
+            fh.write(b"\xff\xd8fake-jpeg")
+        self._with_storage(exercise_library.ExerciseStorage(local_dir=data_dir))
+        client_id = self._create_client(name="Alice")
+        self._create_user("alice_user", "pass123", role="client", client_id=client_id)
+        self._login("alice_user", "pass123")
+
+        resp = self.client.get("/exercise-data/skins/male.jpg")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data, b"\xff\xd8fake-jpeg")
+        self.assertEqual(resp.mimetype, "image/jpeg")
+        resp.close()
+        # Only the player's own file names are served; nothing else in or next to the folder.
+        for path in ("skins/female.jpg", "catalog.json", "skins/../skins/male.jpg", "clips/x.exe", "%2e%2e/app.py", ""):
+            self.assertEqual(self.client.get(f"/exercise-data/{path}").status_code, 404, path)
+        self.assertIn("ttf-player.js", self.client.get("/exercises/barbell-bench-press").data.decode())
+
+    def test_exercise_assets_redirect_to_signed_bucket_urls(self):
+        settings = exercise_library.s3_settings({
+            "BUCKET": "exercise-data-abc",
+            "ENDPOINT": "https://t3.storageapi.dev",
+            "ACCESS_KEY_ID": "full-key",
+            "SECRET_ACCESS_KEY": "full-secret",
+            "READ_ONLY_ACCESS_KEY_ID": "read-key",
+            "READ_ONLY_SECRET_ACCESS_KEY": "read-secret",
+        })
+        self.assertEqual(settings["key"], "read-key")  # the app only reads
+        self._with_storage(exercise_library.ExerciseStorage(s3=settings))
+        client_id = self._create_client(name="Alice")
+        self._create_user("alice_user", "pass123", role="client", client_id=client_id)
+        self._login("alice_user", "pass123")
+
+        resp = self.client.get("/exercise-data/clips/barbell-bench-press-female.bin", follow_redirects=False)
+        self.assertEqual(resp.status_code, 302)
+        location = resp.headers["Location"]
+        self.assertTrue(location.startswith("https://exercise-data-abc.t3.storageapi.dev/talktofit/v1/clips/barbell-bench-press-female.bin?"), location)
+        self.assertIn("X-Amz-Signature=", location)
+        self.assertIn("read-key", location)
+        self.assertIn("max-age=", resp.headers.get("Cache-Control", ""))
+        self.assertNotIn("no-store", resp.headers.get("Cache-Control", ""))
+        # The same signed link is reused, so the browser's cache can keep the file.
+        again = self.client.get("/exercise-data/clips/barbell-bench-press-female.bin", follow_redirects=False)
+        self.assertEqual(again.headers["Location"], location)
+        self.assertEqual(self.client.get("/exercise-data/clips/../../secret.bin").status_code, 404)
+
+        page = self.client.get("/exercises/barbell-bench-press")
+        csp = page.headers.get("Content-Security-Policy", "")
+        self.assertIn("connect-src 'self' https://exercise-data-abc.t3.storageapi.dev", csp)
+        self.assertIn("img-src 'self' data: https://exercise-data-abc.t3.storageapi.dev", csp)
+
+    def test_bucket_settings_never_mix_key_pairs(self):
+        self.assertIsNone(exercise_library.s3_settings({"BUCKET": "b", "ENDPOINT": "e", "ACCESS_KEY_ID": "k"}))
+        settings = exercise_library.s3_settings({
+            "EXERCISE_S3_BUCKET": "b", "EXERCISE_S3_ENDPOINT": "t3.storageapi.dev",
+            "EXERCISE_S3_ACCESS_KEY_ID": "k1", "SECRET_ACCESS_KEY": "s2",
+            "ACCESS_KEY_ID": "k2", "EXERCISE_S3_PREFIX": "/ttf/v2/", "EXERCISE_S3_URL_STYLE": "path",
+        })
+        self.assertEqual((settings["key"], settings["secret"]), ("k2", "s2"))
+        self.assertEqual(settings["endpoint"], "https://t3.storageapi.dev")
+        self.assertEqual(settings["prefix"], "ttf/v2")
+        self.assertEqual(exercise_library.ExerciseStorage(s3=settings).csp_origins()[0], "https://t3.storageapi.dev")
+
+    def test_licenses_page_lists_the_3d_licences(self):
+        self._create_user("coach", "pass123", role="admin")
+        self._login("coach", "pass123")
+        page = self.client.get("/licenses").data.decode()
+        self.assertIn("Mustafa Cihat Aykaş", page)
+        self.assertIn("devteamdrew", page)
+        self.assertIn("three.js authors", page)
 
 if __name__ == "__main__":
     unittest.main()

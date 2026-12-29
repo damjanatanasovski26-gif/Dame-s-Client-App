@@ -1,0 +1,288 @@
+{% extends "base.html" %}
+{% from "ui.html" import icon, top, pill %}
+{% set title = exercise.name %}
+
+{% block content %}
+{{ top(exercise.name, eyebrow=category_label ~ " · " ~ equipment_label, back_href=url_for("exercise_library_page")) }}
+
+<section class="ui-viewer" id="exViewer" aria-label="{{ t('3D view of {name}', name=exercise.name) }}">
+  <canvas class="ui-viewer__stage" id="exStage"></canvas>
+
+  <div class="ui-viewer__top">
+    <span class="ui-viewer__hint" id="exHint">{{ icon("rotate", 14) }}{{ t("Drag to turn") }}</span>
+    <div class="ui-viewer__body" role="group" aria-label="{{ t('Body') }}">
+      <button type="button" data-body="male" aria-pressed="true">{{ t("Male") }}</button>
+      <button type="button" data-body="female" aria-pressed="false">{{ t("Female") }}</button>
+    </div>
+  </div>
+
+  <div class="ui-viewer__status" id="exStatus" role="status">
+    {% if models_ready %}
+      <span data-state="loading"><span class="ui-spinner" aria-hidden="true"></span>{{ t("Loading 3D model…") }}</span>
+      <span data-state="error" hidden>{{ icon("alert") }}{{ t("Couldn't load the 3D model. Check your connection and try again.") }}
+        <button type="button" class="ui-btn ui-btn--secondary ui-btn--sm" id="exRetry">{{ t("Try again") }}</button></span>
+      <span data-state="nogl" hidden>{{ icon("alert") }}{{ t("This device can't show 3D. Turn on hardware acceleration in the browser, or try another device.") }}</span>
+    {% else %}
+      <span data-state="off">{{ icon("strength") }}{{ t("3D models aren't set up yet.") }}</span>
+    {% endif %}
+  </div>
+
+  <div class="ui-viewer__bar" id="exBar" hidden>
+    <button type="button" class="ui-iconbtn" id="exPlay" aria-label="{{ t('Pause') }}" data-label-play="{{ t('Play') }}" data-label-pause="{{ t('Pause') }}">
+      <span data-icon="pause">{{ icon("pause") }}</span><span data-icon="play" hidden>{{ icon("play") }}</span>
+    </button>
+    <input type="range" class="ui-viewer__scrub" id="exScrub" min="0" max="1" value="0" step="1" aria-label="{{ t('Position in the movement') }}">
+    <button type="button" class="ui-viewer__speed" id="exSpeed" aria-label="{{ t('Speed') }}">1×</button>
+  </div>
+</section>
+
+<section class="ui-card" aria-labelledby="exMusclesTitle">
+  <div class="ui-card__head">
+    <span class="ui-card__title" id="exMusclesTitle">{{ t("Muscles worked") }}</span>
+  </div>
+  <p class="ui-muted ui-small">{{ t("Tap a muscle to see it on its own.") }}</p>
+  <div class="ui-rows" id="exMuscles">
+    {% for m in muscles %}
+    <button type="button" class="ui-row ui-exmuscle" data-muscle="{{ loop.index }}" aria-pressed="false">
+      <span class="ui-row__main">
+        <span class="ui-row__title">{{ m.label }}</span>
+        <span class="ui-bar ui-exmuscle__bar"><i style="width:{{ (m.share * 100)|round|int }}%"></i></span>
+      </span>
+      {{ pill(t("Primary") if m.primary else t("Secondary"), "plain" if not m.primary else "") }}
+    </button>
+    {% endfor %}
+  </div>
+</section>
+
+{% if exercise.mistakes %}
+<section class="ui-card" aria-labelledby="exFormTitle">
+  <div class="ui-card__head">
+    <span class="ui-card__title" id="exFormTitle">{{ t("Form check") }}</span>
+    <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" id="exFullView" hidden>{{ t("Full view") }}</button>
+  </div>
+  <p class="ui-muted ui-small">{{ t("Tap a common mistake to see it on the model, then compare it with the right form.") }}</p>
+  <div class="ui-rows" id="exMistakes">
+    {% for m in exercise.mistakes %}
+    <button type="button" class="ui-row ui-exmistake" data-mistake="{{ loop.index0 }}" aria-pressed="false">
+      <span class="ui-section__icon">{{ icon("alert") }}</span>
+      <span class="ui-row__main"><span class="ui-row__title" lang="en">{{ m.label }}</span></span>
+    </button>
+    {% endfor %}
+  </div>
+  <div class="ui-seg ui-exform" id="exForm" role="group" aria-label="{{ t('Form') }}" hidden>
+    <button type="button" data-form="wrong" aria-pressed="true">{{ t("Wrong form") }}</button>
+    <button type="button" data-form="right" aria-pressed="false">{{ t("Right form") }}</button>
+  </div>
+</section>
+{% endif %}
+
+{% if similar %}
+<section class="ui-card" aria-labelledby="exSimilarTitle">
+  <span class="ui-card__title" id="exSimilarTitle">{{ t("Similar exercises") }}</span>
+  <div class="ui-rows">
+    {% for s in similar %}
+    <a class="ui-row" href="{{ url_for('exercise_detail', exercise_id=s.id) }}" data-ds-nav>
+      <span class="ui-section__icon">{{ icon("eq-" ~ s.equipment) }}</span>
+      <span class="ui-row__main">
+        <span class="ui-row__title">{{ s.name }}</span>
+        <span class="ui-row__sub">{{ s.primary_label }} · {{ s.equipment_label }}</span>
+      </span>
+      <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<p class="ui-muted ui-small ui-credit">{{ t("3D exercise from TalkToFit, MIT licence.") }} <a href="{{ url_for('licenses_page') }}" data-ds-nav>{{ t("Licences") }}</a></p>
+
+{% if models_ready %}
+<script type="application/json" id="exPlayerData">{{ {
+  "id": exercise.id,
+  "opacity": exercise.muscles|map(attribute="share")|list,
+  "mistakes": exercise.mistakes,
+  "src": url_for("static", filename="js/vendor/ttf-player.js") ~ "?v=" ~ asset_v("js/vendor/ttf-player.js"),
+  "data": data_base,
+}|tojson }}</script>
+<script>
+  (function () {
+    const root = document.getElementById("exViewer");
+    const config = document.getElementById("exPlayerData");
+    if (!root || !config) return;
+    const ex = JSON.parse(config.textContent);
+    const canvas = document.getElementById("exStage");
+    const status = document.getElementById("exStatus");
+    const bar = document.getElementById("exBar");
+    const playBtn = document.getElementById("exPlay");
+    const scrub = document.getElementById("exScrub");
+    const speedBtn = document.getElementById("exSpeed");
+    const formSeg = document.getElementById("exForm");
+    const fullView = document.getElementById("exFullView");
+    const SPEEDS = [1, 0.5, 0.25];
+    const BODY_KEY = "exBody";
+
+    let player = null;
+    let alive = true;
+    let sex = "male";
+    try { sex = localStorage.getItem(BODY_KEY) === "female" ? "female" : "male"; } catch (e) { /* private mode */ }
+    let muscle = 0;
+    let mistake = -1;
+    let wrong = true;
+    let speed = 0;
+    let wantPlaying = true;
+
+    function say(state) {
+      status.hidden = !state;
+      status.querySelectorAll("[data-state]").forEach(function (el) { el.hidden = el.dataset.state !== state; });
+      bar.hidden = Boolean(state);
+    }
+
+    function webgl() {
+      try {
+        const c = document.createElement("canvas");
+        return Boolean(window.WebGL2RenderingContext && c.getContext("webgl2")) || Boolean(c.getContext("webgl"));
+      } catch (e) { return false; }
+    }
+
+    function press() {
+      root.querySelectorAll("[data-body]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.body === sex)); });
+      document.querySelectorAll("#exMuscles [data-muscle]").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(Number(b.dataset.muscle) === muscle));
+      });
+      document.querySelectorAll("#exMistakes [data-mistake]").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(Number(b.dataset.mistake) === mistake));
+        b.classList.toggle("is-right", Number(b.dataset.mistake) === mistake && !wrong);
+      });
+      if (formSeg) {
+        formSeg.hidden = mistake < 0;
+        formSeg.querySelectorAll("[data-form]").forEach(function (b) { b.setAttribute("aria-pressed", String((b.dataset.form === "wrong") === wrong)); });
+      }
+      if (fullView) fullView.hidden = mistake < 0;
+      const playing = player ? player.playing : wantPlaying;
+      playBtn.querySelector('[data-icon="pause"]').hidden = !playing;
+      playBtn.querySelector('[data-icon="play"]').hidden = playing;
+      playBtn.setAttribute("aria-label", playing ? playBtn.dataset.labelPause : playBtn.dataset.labelPlay);
+      speedBtn.textContent = String(SPEEDS[speed]).replace("0.", ".") + "×";
+    }
+
+    function pickMuscle(n) {
+      muscle = n;
+      if (!player) return press();
+      if (mistake >= 0) { mistake = -1; player.compare(null); }
+      player.select(n);
+      press();
+    }
+
+    function showMistake(i, bad) {
+      mistake = i;
+      wrong = bad;
+      if (player) {
+        if (i >= 0 && muscle) { muscle = 0; player.select(0); }
+        player.compare(i >= 0 ? ex.mistakes[i] : null, bad);
+      }
+      press();
+    }
+
+    function load() {
+      if (!player) return;
+      say("loading");
+      player.load(ex.id, sex, ex.opacity).then(function (done) {
+        if (!done || !alive) return;
+        say("");
+        scrub.max = String(Math.max(0, player.frames - 1));
+        player.speed = SPEEDS[speed];
+        if (!wantPlaying) player.pause();
+        muscle = 0;
+        mistake = -1;
+        press();
+      }).catch(function () { if (alive) say("error"); });
+    }
+
+    if (!webgl()) { say("nogl"); return; }
+    say("loading");
+    import(ex.src).then(function (mod) {
+      if (!alive) return;
+      player = new mod.ExercisePlayer(canvas, {
+        data: ex.data,
+        accent: 0xd4892a,
+        background: null,
+        onFrame: function (frame) { scrub.value = String(frame); },
+        onMuscle: function (hit) { pickMuscle(hit === muscle ? 0 : hit); },
+      });
+      load();
+    }).catch(function () { if (alive) say("error"); });
+
+    document.getElementById("exRetry").addEventListener("click", function () {
+      if (player) load(); else window.location.reload();
+    });
+    root.querySelectorAll("[data-body]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (b.dataset.body === sex) return;
+        sex = b.dataset.body;
+        try { localStorage.setItem(BODY_KEY, sex); } catch (e) { /* private mode */ }
+        press();
+        load();
+      });
+    });
+    playBtn.addEventListener("click", function () {
+      if (!player) return;
+      if (player.playing) player.pause(); else player.play();
+      wantPlaying = player.playing;
+      press();
+    });
+    scrub.addEventListener("input", function () {
+      if (!player) return;
+      if (player.playing) { player.pause(); wantPlaying = false; press(); }
+      player.seek(Number(scrub.value));
+    });
+    speedBtn.addEventListener("click", function () {
+      speed = (speed + 1) % SPEEDS.length;
+      if (player) player.speed = SPEEDS[speed];
+      press();
+    });
+    document.querySelectorAll("#exMuscles [data-muscle]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        const n = Number(b.dataset.muscle);
+        pickMuscle(n === muscle ? 0 : n);
+        root.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    });
+    document.querySelectorAll("#exMistakes [data-mistake]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        const i = Number(b.dataset.mistake);
+        showMistake(i === mistake ? -1 : i, true);
+        root.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    });
+    if (formSeg) {
+      formSeg.querySelectorAll("[data-form]").forEach(function (b) {
+        b.addEventListener("click", function () { if (mistake >= 0) showMistake(mistake, b.dataset.form === "wrong"); });
+      });
+    }
+    if (fullView) fullView.addEventListener("click", function () { showMistake(-1, true); });
+
+    // Stop drawing while the viewer is scrolled out of sight; carry on when it's back.
+    let io = null;
+    if ("IntersectionObserver" in window) {
+      io = new IntersectionObserver(function (entries) {
+        if (!player) return;
+        const visible = entries[entries.length - 1].isIntersecting;
+        if (!visible && player.playing) player.pause();
+        else if (visible && wantPlaying && !player.playing) player.play();
+      });
+      io.observe(root);
+    }
+
+    // The app swaps pages without a reload: free the 3D context once this page is gone.
+    window.addEventListener("ds:content-updated", function gone() {
+      if (document.body.contains(canvas)) return;
+      alive = false;
+      window.removeEventListener("ds:content-updated", gone);
+      if (io) io.disconnect();
+      if (player) player.dispose();
+    });
+    press();
+  })();
+</script>
+{% endif %}
+{% endblock %}

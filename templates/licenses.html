@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "ui.html" import top %}
+{% set title = t("Licences") %}
+
+{% block content %}
+{{ top(t("Licences"), back_href=request.referrer if request.referrer and request.referrer.startswith(request.host_url) else url_for("exercise_library_page")) }}
+
+<section class="ui-card">
+  <p>{{ t("The 3D exercises, body models and 3D player are open source. Their authors allow their use under these licences.") }}</p>
+  {% if source.url %}<p class="ui-small ui-muted"><a href="{{ source.url }}" rel="noopener" target="_blank">{{ source.url }}</a>{% if source.commit %} · {{ source.commit[:7] }}{% endif %}</p>{% endif %}
+</section>
+
+{% for title, text in licenses %}
+<section class="ui-card">
+  <span class="ui-card__title" lang="en">{{ title }}</span>
+  <pre class="ui-license" lang="en">{{ text }}</pre>
+</section>
+{% endfor %}
+{% endblock %}
