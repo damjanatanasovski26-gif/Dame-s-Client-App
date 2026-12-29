@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% from "ui.html" import icon, top, pill %}
+{% from "train/parts.html" import medal, chevron %}
 {% set title = exercise.name %}
 
 {% block content %}
-{{ top(exercise.name, eyebrow=category_label ~ " · " ~ equipment_label, back_href=url_for("exercise_library_page")) }}
+{{ top(exercise.name, eyebrow=category_label ~ " · " ~ equipment_label, back_href=back_href) }}
 
 <section class="ui-viewer" id="exViewer" aria-label="{{ t('3D view of {name}', name=exercise.name) }}">
   <canvas class="ui-viewer__stage" id="exStage"></canvas>
@@ -36,6 +37,14 @@
   </div>
 </section>
 
+<nav class="ui-subnav ui-libtabs" id="exTabs" aria-label="{{ t('Exercise') }}">
+  {% for key, label in [("about", t("About")), ("history", t("History")), ("progress", t("Progress")), ("records", t("Records"))] %}
+  <a href="?tab={{ key }}" data-tab="{{ key }}" class="{{ 'is-active' if tab == key }}"{% if tab == key %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% if stats.client and viewer_is_admin and stats.client.owner_user_id is none %}<p class="ui-muted ui-small ui-exwho">{{ t("History, progress and records of {name}.", name=stats.client.name) }}</p>{% endif %}
+
+<div class="ui-expanel" data-panel="about"{% if tab != "about" %} hidden{% endif %}>
 <section class="ui-card" aria-labelledby="exMusclesTitle">
   <div class="ui-card__head">
     <span class="ui-card__title" id="exMusclesTitle">{{ t("Muscles worked") }}</span>
@@ -93,6 +102,226 @@
   </div>
 </section>
 {% endif %}
+
+</div>
+
+<div class="ui-expanel" data-panel="history"{% if tab != "history" %} hidden{% endif %}>
+  {% for row in stats.sessions %}
+  <section class="ui-card ui-wlog">
+    <a class="ui-row ui-exsession" href="{{ row.url }}" data-ds-nav>
+      <span class="ui-row__main"><span class="ui-row__title">{{ row.w.name }}</span><span class="ui-row__sub">{{ row.when }}</span></span>
+      {{ chevron() }}
+    </a>
+    <div class="ui-wlog__sets">
+      {% for s in row.sets %}
+      <div class="ui-wlog__set">
+        <span class="ui-setno ui-setno--{{ s.type }} ui-setno--static">{{ s.label }}</span>
+        <span class="num ui-wlog__weight">{{ s.text }}</span>
+        <span class="ui-muted ui-small">{% if s.e1rm %}1RM {{ s.e1rm }}{% endif %}</span>
+        <span>{% if s.medal %}{{ medal(s.medal, {"gold": 1, "silver": 2, "bronze": 3}[s.medal]) }}{% endif %}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% else %}
+  <section class="ui-card"><div class="ui-empty">{{ icon("clock") }}<span>{{ t("No sets logged yet. Do this exercise in a workout and its history shows here.") }}</span></div></section>
+  {% endfor %}
+</div>
+
+<div class="ui-expanel" data-panel="progress"{% if tab != "progress" %} hidden{% endif %}>
+  {% if stats.series %}
+  <section class="ui-card">
+    <div class="ui-seg ui-exmetric" id="exMetric" role="group" aria-label="{{ t('Chart') }}">
+      {% for key, label, unit in stats.metrics %}<button type="button" data-metric="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>{% endfor %}
+    </div>
+    <div class="ui-chart" id="exChart">
+      <svg id="exChartSvg" role="img" tabindex="0"></svg>
+      <div class="ui-chart__tip" id="exChartTip" hidden><b></b><span></span></div>
+    </div>
+    {% if stats.series|length == 1 %}<p class="ui-muted ui-small">{{ t("Log this exercise again to see your progress.") }}</p>{% endif %}
+  </section>
+  <section class="ui-routinestats ui-routinestats--4" aria-label="{{ t('All time') }}">
+    <div><span class="ui-label">{{ t("Workouts") }}</span><b class="num">{{ stats.totals.workouts }}</b></div>
+    <div><span class="ui-label">{{ t("Sets") }}</span><b class="num">{{ stats.totals.sets }}</b></div>
+    <div><span class="ui-label">{{ t("Reps") }}</span><b class="num">{{ stats.totals.reps }}</b></div>
+    <div><span class="ui-label">{{ t("Volume") }}</span><b class="num">{{ stats.totals.volume|mkd }} <small>kg</small></b></div>
+  </section>
+  {% else %}
+  <section class="ui-card"><div class="ui-empty">{{ icon("trend") }}<span>{{ t("No sets logged yet. Do this exercise in a workout and your progress shows here.") }}</span></div></section>
+  {% endif %}
+</div>
+
+<div class="ui-expanel" data-panel="records"{% if tab != "records" %} hidden{% endif %}>
+  {% for r in stats.records %}
+  <section class="ui-card">
+    <div class="ui-card__head"><h2 class="ui-card__title">{{ r.label }}</h2></div>
+    <div class="ui-rows">
+      {% for e in r.entries %}
+      <a class="ui-row" href="{{ e.url }}" data-ds-nav>
+        {{ medal(e.medal, loop.index) }}
+        <span class="ui-row__main"><span class="ui-row__title">{{ e.value }}</span><span class="ui-row__sub">{{ e.set }} · {{ e.when }}</span></span>
+        {{ chevron() }}
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% else %}
+  <section class="ui-card"><div class="ui-empty">{{ icon("target") }}<span>{{ t("No records yet. Your best sets show here, with gold, silver and bronze medals.") }}</span></div></section>
+  {% endfor %}
+</div>
+
+<script type="application/json" id="exStats">{{ {
+  "series": stats.series,
+  "metrics": stats.metrics,
+} | tojson }}</script>
+<script>
+  (function () {
+    // Tabs: switch in place, so the 3D model above keeps playing.
+    const tabs = document.getElementById("exTabs");
+    if (!tabs) return;
+    const panels = document.querySelectorAll(".ui-expanel[data-panel]");
+    let drawn = false;
+    function show(key) {
+      tabs.querySelectorAll("[data-tab]").forEach(function (a) {
+        const on = a.dataset.tab === key;
+        a.classList.toggle("is-active", on);
+        if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+      });
+      panels.forEach(function (p) { p.hidden = p.dataset.panel !== key; });
+      if (key === "progress" && !drawn) { drawn = true; draw(); }
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", key);
+      window.history.replaceState(window.history.state, "", url.pathname + url.search);
+    }
+    tabs.addEventListener("click", function (e) {
+      const a = e.target.closest("[data-tab]");
+      if (!a) return;
+      e.preventDefault();
+      e.stopPropagation();
+      show(a.dataset.tab);
+    });
+
+    // Progress: one line over time, with a crosshair and a readout.
+    const D = JSON.parse(document.getElementById("exStats").textContent);
+    const svg = document.getElementById("exChartSvg");
+    const tip = document.getElementById("exChartTip");
+    const box = document.getElementById("exChart");
+    const seg = document.getElementById("exMetric");
+    const NS = "http://www.w3.org/2000/svg";
+    let metric = D.metrics.length ? D.metrics[0] : null;
+    let points = [];
+    let focus = -1;
+    function fmt(v) { return (Math.round(v * 10) / 10).toLocaleString("en-US") + (metric[2] ? " " + metric[2] : ""); }
+    function node(tag, attrs, parent) {
+      const n = document.createElementNS(NS, tag);
+      Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+      parent.appendChild(n);
+      return n;
+    }
+    function niceStep(range) {
+      const raw = range / 4, mag = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+      const r = raw / mag;
+      return (r <= 1 ? 1 : r <= 2 ? 2 : r <= 2.5 ? 2.5 : r <= 5 ? 5 : 10) * mag;
+    }
+    function draw() {
+      if (!svg || !metric || !D.series.length || box.clientWidth === 0) return;
+      const W = box.clientWidth, H = 220, L = 44, R = 18, T = 22, B = 28;
+      svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+      svg.setAttribute("width", W);
+      svg.setAttribute("height", H);
+      svg.setAttribute("aria-label", metric[1]);
+      svg.textContent = "";
+      const vals = D.series.map(function (p) { return p[metric[0]] || 0; });
+      let lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+      if (lo === hi) { lo = lo * 0.9; hi = hi * 1.1 || 1; }
+      const step = niceStep(hi - lo);
+      lo = Math.max(0, Math.floor(lo / step) * step);
+      hi = Math.ceil(hi / step) * step;
+      const times = D.series.map(function (p) { return Date.parse(p.t); });
+      const t0 = times[0], t1 = times[times.length - 1];
+      function x(i) { return t1 === t0 ? (L + W - R) / 2 : L + (times[i] - t0) / (t1 - t0) * (W - L - R); }
+      function y(v) { return T + (hi - v) / (hi - lo) * (H - T - B); }
+      for (let v = lo; v <= hi + step / 2; v += step) {
+        node("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "ui-chart__grid" }, svg);
+        const label = node("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end", class: "ui-chart__axis" }, svg);
+        label.textContent = (Math.round(v * 10) / 10).toLocaleString("en-US");
+      }
+      const first = node("text", { x: L, y: H - 8, "text-anchor": "start", class: "ui-chart__axis" }, svg);
+      first.textContent = D.series[0].label;
+      if (D.series.length > 1) {
+        const last = node("text", { x: W - R, y: H - 8, "text-anchor": "end", class: "ui-chart__axis" }, svg);
+        last.textContent = D.series[D.series.length - 1].label;
+      }
+      points = D.series.map(function (p, i) { return { x: x(i), y: y(vals[i]), v: vals[i], p: p }; });
+      if (points.length > 1) {
+        node("path", { d: points.map(function (q, i) { return (i ? "L" : "M") + q.x.toFixed(1) + " " + q.y.toFixed(1); }).join(" "), class: "ui-chart__line" }, svg);
+      }
+      points.forEach(function (q) { node("circle", { cx: q.x, cy: q.y, r: 4, class: "ui-chart__dot" }, svg); });
+      // The latest value, labelled at its point.
+      const end = points[points.length - 1];
+      const tag = node("text", { x: Math.min(end.x, W - R), y: end.y - 10, "text-anchor": points.length > 1 ? "end" : "middle", class: "ui-chart__value" }, svg);
+      tag.textContent = fmt(end.v);
+      node("line", { x1: 0, x2: 0, y1: T, y2: H - B, class: "ui-chart__cross", id: "exCross", visibility: "hidden" }, svg);
+      node("circle", { cx: 0, cy: 0, r: 6, class: "ui-chart__dot ui-chart__dot--on", id: "exOn", visibility: "hidden" }, svg);
+      node("rect", { x: 0, y: 0, width: W, height: H, fill: "transparent", id: "exHit" }, svg);
+      if (focus >= 0) mark(Math.min(focus, points.length - 1));
+    }
+    function mark(i) {
+      focus = i;
+      const q = points[i];
+      const cross = document.getElementById("exCross"), on = document.getElementById("exOn");
+      if (!q || !cross) return;
+      cross.setAttribute("x1", q.x); cross.setAttribute("x2", q.x); cross.setAttribute("visibility", "visible");
+      on.setAttribute("cx", q.x); on.setAttribute("cy", q.y); on.setAttribute("visibility", "visible");
+      tip.querySelector("b").textContent = fmt(q.v);
+      tip.querySelector("span").textContent = q.p.label + " · " + q.p.name;
+      tip.hidden = false;
+      const w = tip.offsetWidth;
+      tip.style.left = Math.max(0, Math.min(box.clientWidth - w, q.x - w / 2)) + "px";
+      tip.style.top = Math.max(0, q.y - tip.offsetHeight - 14) + "px";
+    }
+    function unmark() {
+      focus = -1;
+      tip.hidden = true;
+      ["exCross", "exOn"].forEach(function (id) { const n = document.getElementById(id); if (n) n.setAttribute("visibility", "hidden"); });
+    }
+    function nearest(clientX) {
+      const r = svg.getBoundingClientRect(), px = clientX - r.left;
+      let best = 0;
+      points.forEach(function (q, i) { if (Math.abs(q.x - px) < Math.abs(points[best].x - px)) best = i; });
+      return best;
+    }
+    if (svg) {
+      svg.addEventListener("pointermove", function (e) { if (points.length) mark(nearest(e.clientX)); });
+      svg.addEventListener("pointerdown", function (e) { if (points.length) mark(nearest(e.clientX)); });
+      svg.addEventListener("pointerleave", function (e) { if (e.pointerType === "mouse") unmark(); });
+      svg.addEventListener("focus", function () { if (points.length) mark(points.length - 1); });
+      svg.addEventListener("blur", unmark);
+      svg.addEventListener("keydown", function (e) {
+        if (!points.length) return;
+        if (e.key === "ArrowLeft") { e.preventDefault(); mark(Math.max(0, (focus < 0 ? points.length : focus) - 1)); }
+        if (e.key === "ArrowRight") { e.preventDefault(); mark(Math.min(points.length - 1, focus + 1)); }
+      });
+    }
+    if (seg) seg.addEventListener("click", function (e) {
+      const b = e.target.closest("[data-metric]");
+      if (!b) return;
+      seg.querySelectorAll("[data-metric]").forEach(function (o) { o.setAttribute("aria-pressed", String(o === b)); });
+      metric = D.metrics.filter(function (m) { return m[0] === b.dataset.metric; })[0];
+      unmark();
+      draw();
+    });
+    let resizeTimer = 0;
+    function onResize() { clearTimeout(resizeTimer); resizeTimer = setTimeout(function () { if (drawn) draw(); }, 150); }
+    window.addEventListener("resize", onResize);
+    window.addEventListener("ds:content-updated", function gone() {
+      if (document.body.contains(tabs)) return;
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("ds:content-updated", gone);
+    });
+    if (!document.querySelector('.ui-expanel[data-panel="progress"]').hidden) { drawn = true; draw(); }
+  })();
+</script>
 
 <p class="ui-muted ui-small ui-credit">{{ t("3D exercise from TalkToFit, MIT licence.") }} <a href="{{ url_for('licenses_page') }}" data-ds-nav>{{ t("Licences") }}</a></p>
 

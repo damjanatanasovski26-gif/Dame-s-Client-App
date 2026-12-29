@@ -18,6 +18,7 @@
 </section>
 
 <div id="woList" class="ui-rxlist"></div>
+<p class="ui-muted ui-small ui-whint" id="woHint">{{ t("Machine taken? Hold an exercise to swap it for another.") }}</p>
 <div class="ui-empty" id="woEmpty" hidden>{{ icon("strength") }}<span>{{ t("Add an exercise to get going.") }}</span></div>
 <button type="button" class="ui-btn ui-btn--primary ui-btn--block" id="woAdd">{{ icon("plus") }}{{ t("Add exercise") }}</button>
 <form action="{{ url_for('workout_discard', client_id=client.id, workout_id=workout.id) }}" method="POST" data-ds-confirm="{{ t('Discard this workout? Nothing from it will be saved.') }}">
@@ -88,12 +89,13 @@
   "save_url": url_for("workout_save_draft", client_id=client.id, workout_id=workout.id),
   "finish_url": url_for("workout_finish", client_id=client.id, workout_id=workout.id),
   "info_url": url_for("workout_exercise_info", client_id=client.id),
-  "exercise_url": url_for("exercise_detail", exercise_id="__id__"),
+  "exercise_url": url_for("exercise_detail", exercise_id="__id__", client=client.id, tab="history", back=request.path),
   "csrf": csrf_token(),
   "text": {
     "set": t("Set"), "previous": t("Previous"), "kg": t("Kg"), "reps": t("Reps"), "add_set": t("Add set"),
     "note": t("Add note…"), "rest": t("Rest timer"), "off": t("Off"),
     "up": t("Move up"), "down": t("Move down"), "remove": t("Remove exercise"),
+    "replace": t("Replace exercise"), "replace_title": t("Replace {name}"),
     "remove_done": t("Remove this exercise and its checked sets?"),
     "done_of": t("{done} of {n} sets done"), "check": t("Mark set {n} done"),
     "need_reps": t("Enter the reps first."), "bad_number": t("Check the kg and reps: use numbers from 0 to 1000."),
@@ -310,22 +312,28 @@
       const menu = el("details", "ui-menu");
       const summary = el("summary", "ui-iconbtn"); summary.innerHTML = icons.more; summary.setAttribute("aria-label", ex.name);
       const panel = el("div", "ui-menu__panel");
-      [[T.up, i > 0, function () { state.items.splice(i - 1, 0, state.items.splice(i, 1)[0]); }],
-       [T.down, i < state.items.length - 1, function () { state.items.splice(i + 1, 0, state.items.splice(i, 1)[0]); }],
-       [T.remove, true, null]].forEach(function (a, k) {
+      [[T.replace, true, "replace"], [T.up, i > 0, "up"], [T.down, i < state.items.length - 1, "down"],
+       [T.remove, true, "remove"]].forEach(function (a) {
         if (!a[1]) return;
-        const b = el("button", "ui-menu__item" + (k === 2 ? " ui-menu__item--danger" : ""), a[0]);
+        const b = el("button", "ui-menu__item" + (a[2] === "remove" ? " ui-menu__item--danger" : ""), a[0]);
         b.type = "button";
         b.addEventListener("click", function () {
           menu.open = false;
-          if (a[2]) { a[2](); persist(); render(); return; }
-          function drop() { state.items.splice(i, 1); persist(); render(); }
-          if (doneCount) dsShowConfirm(T.remove_done, drop); else drop();
+          if (a[2] === "replace") { askReplace(i); return; }
+          if (a[2] === "remove") {
+            const drop = function () { state.items.splice(i, 1); persist(); render(); };
+            if (doneCount) dsShowConfirm(T.remove_done, drop); else drop();
+            return;
+          }
+          if (a[2] === "up") state.items.splice(i - 1, 0, state.items.splice(i, 1)[0]);
+          else state.items.splice(i + 1, 0, state.items.splice(i, 1)[0]);
+          persist(); render();
         });
         panel.append(b);
       });
       menu.append(summary, panel);
       head.append(ic, title, menu);
+      holdToReplace(head, i);
 
       const note = el("input", "ui-rx__note");
       note.value = item.note; note.placeholder = T.note; note.maxLength = 300; note.setAttribute("aria-label", T.note);
@@ -365,8 +373,58 @@
       list.textContent = "";
       state.items.forEach(function (item, i) { list.append(card(item, i)); });
       empty.hidden = state.items.length > 0;
+      document.getElementById("woHint").hidden = state.items.length === 0;
       totals();
       window.scrollTo(0, y);
+    }
+
+    // ----- Replacing an exercise (the machine is taken): hold it, or use its menu -----
+    function holdToReplace(target, i) {
+      let timer = 0, sx = 0, sy = 0, fired = false;
+      target.addEventListener("pointerdown", function (e) {
+        if (e.target.closest(".ui-menu")) return;
+        fired = false; sx = e.clientX; sy = e.clientY;
+        clearTimeout(timer);
+        target.classList.add("is-holding");
+        timer = setTimeout(function () {
+          fired = true;
+          target.classList.remove("is-holding");
+          if (navigator.vibrate) navigator.vibrate(20);
+          askReplace(i);
+        }, 550);
+      });
+      function cancel() { clearTimeout(timer); target.classList.remove("is-holding"); }
+      target.addEventListener("pointermove", function (e) { if (Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10) cancel(); });
+      ["pointerup", "pointercancel", "pointerleave"].forEach(function (ev) { target.addEventListener(ev, cancel); });
+      target.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+      // The tap that ends a hold must not also open the exercise.
+      target.addEventListener("click", function (e) { if (fired) { e.preventDefault(); e.stopPropagation(); fired = false; } }, true);
+    }
+    function askReplace(i) {
+      const ex = catalog[state.items[i].id];
+      picker.pickOne({ title: T.replace_title.replace("{name}", ex.name), muscle: ex.primary[0] || "",
+                       onPick: function (id) { replaceWith(i, id); } });
+    }
+    function replaceWith(i, id) {
+      const item = state.items[i];
+      if (!item || id === item.id) return;
+      // Sets already done stay with the old exercise; the rest move to the new one (reps kept, kg cleared).
+      const done = item.sets.filter(function (s) { return s.done; });
+      const open = item.sets.filter(function (s) { return !s.done; });
+      const fresh = (open.length ? open : item.sets).map(function (s) { return { kg: "", reps: s.reps, type: s.type, done: false }; });
+      const next = { id: id, rest: item.rest, note: "", sets: fresh };
+      if (done.length) { item.sets = done; state.items.splice(i + 1, 0, next); } else { state.items[i] = next; }
+      persist();
+      render();
+      loadInfo([id]);
+    }
+    function loadInfo(ids) {
+      const missing = ids.filter(function (id) { return !info[id]; });
+      if (!missing.length) return;
+      fetch(D.info_url + "?ids=" + encodeURIComponent(missing.join(",")), { credentials: "same-origin", headers: { "X-Requested-With": "XMLHttpRequest" } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) { if (data && data.ok) { Object.assign(info, data.info); render(); } })
+        .catch(function () {});
     }
 
     function fail(text) {
@@ -506,12 +564,7 @@
         persist();
         render();
         if (list.lastElementChild) list.lastElementChild.scrollIntoView({ behavior: "smooth", block: "center" });
-        const missing = ids.filter(function (id) { return !info[id]; });
-        if (!missing.length) return;
-        fetch(D.info_url + "?ids=" + encodeURIComponent(missing.join(",")), { credentials: "same-origin", headers: { "X-Requested-With": "XMLHttpRequest" } })
-          .then(function (r) { return r.ok ? r.json() : null; })
-          .then(function (data) { if (data && data.ok) { Object.assign(info, data.info); render(); } })
-          .catch(function () {});
+        loadInfo(ids);
       },
     });
     document.getElementById("woAdd").addEventListener("click", function () { picker.open(); });

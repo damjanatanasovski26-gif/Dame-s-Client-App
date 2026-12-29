@@ -2577,6 +2577,24 @@ class TrainerAppTests(unittest.TestCase):
         self.assertIn("Heaviest weight", summary)
         self.assertIn("105 kg", summary)
 
+        # Today's sets differ from the routine, so it asks to update it; yes saves them.
+        self.assertIn("Update Chest &amp; Back A?", summary)
+        self.client.post(f"{resp.get_json()['url'].split('?')[0]}/update-routine")
+        with app.app_context():
+            routine = db.session.get(training.Routine, routine_id)
+            self.assertEqual(routine.items[0]["sets"], [{"kg": 102.5, "reps": 5, "type": "normal"},
+                                                        {"kg": 105.0, "reps": 5, "type": "normal"}])
+        self.assertNotIn("Update Chest &amp; Back A?", self.client.get(resp.get_json()["url"]).data.decode())
+
+        # The exercise page: history, progress and records, with medals ranking the workouts.
+        page = self.client.get("/exercises/barbell-bench-press?tab=records").data.decode()
+        self.assertIn("ui-medal--gold", page)
+        self.assertIn("ui-medal--silver", page)
+        self.assertNotIn("ui-medal--bronze", page)  # two workouts: one medal each per kind
+        self.assertIn("122.5 kg", page)  # best 1RM
+        self.assertIn("Push day", page)
+        self.assertEqual(self.client.get(f"/exercises/barbell-bench-press?client={client_id + 1}").status_code, 404)
+
     def test_workout_access_discard_and_cleanup(self):
         alice = self._create_client(name="Alice")
         bob = self._create_client(name="Bob")

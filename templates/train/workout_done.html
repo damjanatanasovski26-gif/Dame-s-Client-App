@@ -61,7 +61,7 @@
 
 {% for ex in exercises %}
 <section class="ui-card ui-wlog">
-  <a class="ui-row ui-tilerow" href="{{ url_for('exercise_detail', exercise_id=ex.exercise.id) }}" data-ds-nav>
+  <a class="ui-row ui-tilerow" href="{{ url_for('exercise_detail', exercise_id=ex.exercise.id, client=client.id, tab='history', back=request.path) }}" data-ds-nav>
     {{ tile(icon_name="eq-" ~ ex.exercise.equipment) }}
     <span class="ui-row__main">
       <span class="ui-row__title">{{ ex.exercise.name }}</span>
@@ -84,5 +84,23 @@
 
 {% if just_finished %}
 {{ button(t("Done"), href=url_for('train_library', client_id=client.id), block=True, nav=True) }}
+{% endif %}
+
+{% if update_routine %}
+{# Asked once, right after finishing: save today's sets back to the routine. #}
+<div id="updateRoutineSheet" class="ui-sheet-backdrop is-open" data-ds-modal>
+  <div class="ui-sheet" role="dialog" aria-modal="true" aria-labelledby="updateRoutineSheet-title">
+    <div class="ui-sheet__grabber"></div>
+    <div class="ui-sheet__head">
+      <h2 class="ui-sheet__title" id="updateRoutineSheet-title">{{ t("Update {name}?", name=update_routine.name) }}</h2>
+    </div>
+    <p class="ui-sheet__text">{{ t("Save today's exercises, sets, kg and reps to the routine, so next time starts from here.") }}</p>
+    <form class="ui-form" action="{{ url_for('workout_update_routine', client_id=client.id, workout_id=workout.id) }}" method="POST">
+      {{ csrf() }}
+      {{ button(t("Update routine"), type="submit", block=True) }}
+      {{ button(t("Keep it as it is"), variant="secondary", block=True, attrs='data-ds-modal-close') }}
+    </form>
+  </div>
+</div>
 {% endif %}
 {% endblock %}

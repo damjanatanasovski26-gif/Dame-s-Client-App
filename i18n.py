@@ -1003,6 +1003,27 @@ MK = {
     "{n} reps": "{n} повторувања",
     "{n} sets aren't checked off and won't be saved. Finish anyway?": "{n} серии не се штиклирани и нема да се зачуваат. Да заврши сепак?",
     "{time} · {sets} sets · {kg} kg": "{time} · {sets} серии · {kg} kg",
+
+    # Exercise tabs, replacing exercises, updating routines
+    "About": "За вежбата",
+    "All time": "Вкупно",
+    "Chart": "Графикон",
+    "Exercise": "Вежба",
+    "History, progress and records of {name}.": "Историја, напредок и рекорди на {name}.",
+    "Keep it as it is": "Остави ја како што е",
+    "Log this exercise again to see your progress.": "Внеси ја вежбата пак за да го видиш напредокот.",
+    "Machine taken? Hold an exercise to swap it for another.": "Машината е зафатена? Задржи на вежбата за да ја замениш со друга.",
+    "No records yet. Your best sets show here, with gold, silver and bronze medals.": "Сè уште нема рекорди. Тука се прикажуваат најдобрите серии, со златни, сребрени и бронзени медали.",
+    "No sets logged yet. Do this exercise in a workout and its history shows here.": "Сè уште нема внесени серии. Направи ја вежбата на тренинг и историјата ќе се прикаже тука.",
+    "No sets logged yet. Do this exercise in a workout and your progress shows here.": "Сè уште нема внесени серии. Направи ја вежбата на тренинг и напредокот ќе се прикаже тука.",
+    "Replace exercise": "Замени вежба",
+    "Replace {name}": "Замени {name}",
+    "Save today's exercises, sets, kg and reps to the routine, so next time starts from here.": "Зачувај ги денешните вежби, серии, килограми и повторувања во рутината, за следниот пат да почнеш од тука.",
+    "Total reps": "Вкупно повторувања",
+    "Update routine": "Ажурирај рутина",
+    "Update {name}?": "Да се ажурира {name}?",
+    "Workouts": "Тренинзи",
+    "{name} updated. Next time starts from today's sets.": "{name} е ажурирана. Следниот пат почнува од денешните серии.",
 }
 
 from i18n_pt import PT  # noqa: E402  (kept in its own file; it is long)

@@ -1112,3 +1112,31 @@ body.ui .ui-wdone h2 { color: var(--olive-ink); margin: 0 0 6px; font-family: va
 .ui-whist__stats { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13.5px; font-weight: 700; }
 .ui-whist__stats svg { vertical-align: -2px; color: var(--muted); }
 .ui-whist__ex { display: grid; gap: 3px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+
+/* Exercise page: About / History / Progress / Records */
+.ui-expanel { display: flex; flex-direction: column; gap: var(--gap); }
+.ui-expanel[hidden] { display: none; }
+.ui-exwho { margin-top: -6px; }
+.ui-exsession { padding-top: 0; }
+.ui-exmetric button { border: 0; background: transparent; padding: 8px 4px; border-radius: 11px; font: inherit; font-weight: 700; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.ui-exmetric button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px rgba(42, 39, 25, .16); }
+.ui-chart { position: relative; margin: 0 -4px; }
+.ui-chart svg { display: block; touch-action: pan-y; outline: none; }
+.ui-chart svg:focus-visible { outline: 2px solid var(--olive); outline-offset: 2px; border-radius: 8px; }
+.ui-chart__grid { stroke: var(--line); stroke-width: 1; }
+.ui-chart__axis { fill: var(--muted); font-size: 11px; font-family: var(--font-body); }
+.ui-chart__line { fill: none; stroke: #A86A32; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.ui-chart__dot { fill: #A86A32; stroke: var(--paper); stroke-width: 2; }
+.ui-chart__dot--on { stroke-width: 2.5; }
+.ui-chart__value { fill: var(--ink); font-size: 13px; font-weight: 800; font-family: var(--font-body); }
+.ui-chart__cross { stroke: var(--line-strong); stroke-width: 1; }
+.ui-chart__tip {
+  position: absolute; pointer-events: none; display: grid; gap: 1px; white-space: nowrap;
+  padding: 6px 10px; border-radius: 10px; background: var(--olive); color: var(--olive-ink); box-shadow: var(--shadow-float);
+}
+.ui-chart__tip[hidden] { display: none; }
+.ui-chart__tip b { font-size: 15px; }
+.ui-chart__tip span { font-size: 12px; color: var(--olive-muted); }
+.ui-rx__head { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; border-radius: 12px; transition: background-color 550ms ease; }
+.ui-rx__head.is-holding { background: var(--khaki-tint); }
+.ui-whint { margin-top: -4px; text-align: center; }

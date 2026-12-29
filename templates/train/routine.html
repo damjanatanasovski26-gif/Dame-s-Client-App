@@ -41,7 +41,7 @@
 <section class="ui-card ui-tilelist" aria-label="{{ t('Exercises') }}">
   <div class="ui-rows">
     {% for item in items %}
-    <a class="ui-row ui-tilerow" href="{{ url_for('exercise_detail', exercise_id=item.exercise.id) }}" data-ds-nav>
+    <a class="ui-row ui-tilerow" href="{{ url_for('exercise_detail', exercise_id=item.exercise.id, client=client.id, back=request.path) }}" data-ds-nav>
       {{ tile(icon_name="eq-" ~ item.exercise.equipment) }}
       <span class="ui-row__main">
         <span class="ui-row__title">{{ item.exercise.name }}</span>

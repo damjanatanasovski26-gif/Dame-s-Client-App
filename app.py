@@ -6438,6 +6438,7 @@ def exercise_detail(exercise_id):
     exercise = exercise_library.get_exercise(exercise_id)
     if not exercise:
         abort(404)
+    back = request.args.get("back") or ""
     muscles = [
         {"name": m["name"], "label": t(m["name"]), "share": m["share"], "primary": m["name"] in exercise["primary"]}
         for m in exercise["muscles"]
@@ -6452,6 +6453,10 @@ def exercise_detail(exercise_id):
         similar=similar_exercises(exercise),
         models_ready=exercise_storage().mode is not None,
         data_base=url_for("exercise_asset", path=""),
+        # Only a path on this site ("//x" and "/\\x" would leave it).
+        back_href=back if back.startswith("/") and not back.startswith(("//", "/\\")) else url_for("exercise_library_page"),
+        tab=request.args.get("tab") if request.args.get("tab") in ("about", "history", "progress", "records") else "about",
+        **workouts.exercise_tabs(exercise["id"]),
     )
 
 

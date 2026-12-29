@@ -21,11 +21,12 @@ from flask import abort, jsonify, redirect, render_template, request, session, u
 
 import exercise_library
 from app import (
-    app, db, get_or_404, is_admin, login_required, month_name, t, to_local, utc_now, weekday_name,
+    Client, app, current_client_id, current_user, db, get_or_404, is_admin, login_required, month_name,
+    personal_client_for, t, to_local, utc_now, weekday_name,
 )
 from training import (
     MAX_EXERCISES, MAX_SETS, NAME_MAX, NOTE_MAX, REST_CHOICES, SET_TYPES, Routine, _number, clean_name,
-    fmt_kg, is_personal, library_client, library_title, maker, own_routine, picker_rows,
+    can_edit, fmt_kg, is_personal, library_client, library_title, maker, own_routine, picker_rows,
 )
 
 RECORDS = ("weight", "e1rm", "volume", "reps")
@@ -289,6 +290,28 @@ def finished_exercises(workout):
     return out
 
 
+def routine_items_from(workout):
+    """A routine's exercises as this workout did them: what "update the routine" saves."""
+    by_index = {}
+    for s in WorkoutSet.query.filter_by(workout_id=workout.id).order_by(WorkoutSet.exercise_index, WorkoutSet.position):
+        by_index.setdefault(s.exercise_index, []).append({"kg": s.kg, "reps": s.reps, "type": s.set_type})
+    return [{"id": item["id"], "rest": item.get("rest"), "note": item.get("note") or "", "sets": by_index[index]}
+            for index, item in enumerate(workout.exercises or []) if by_index.get(index)]
+
+
+def routine_to_update(client, workout):
+    """The routine this workout came from, if it can be updated and today's sets differ from it."""
+    routine = db.session.get(Routine, workout.routine_id) if workout.routine_id else None
+    if not routine or routine.client_id != client.id or not can_edit(routine):
+        return None
+    if routine_items_from(workout) == [
+            {"id": i.get("id"), "rest": i.get("rest"), "note": i.get("note") or "",
+             "sets": [{"kg": s.get("kg"), "reps": s.get("reps"), "type": s.get("type") or "normal"} for s in i.get("sets") or []]}
+            for i in routine.items or []]:
+        return None
+    return routine
+
+
 def records_of(workout):
     sets = WorkoutSet.query.filter(WorkoutSet.workout_id == workout.id, WorkoutSet.records != "").order_by(
         WorkoutSet.exercise_index, WorkoutSet.position).all()
@@ -378,6 +401,7 @@ def workout_summary(client, workout):
         workout=workout,
         number=number,
         just_finished=request.args.get("done") == "1",
+        update_routine=routine_to_update(client, workout) if request.args.get("done") == "1" else None,
         when=when_label(workout.started_at),
         duration=duration_label(workout.seconds),
         exercises=finished_exercises(workout),
@@ -444,6 +468,21 @@ def workout_finish(client_id, workout_id):
     workout.updated_at = now
     db.session.commit()
     return jsonify({"ok": True, "url": url_for("workout_page", client_id=client.id, workout_id=workout.id, done=1)})
+
+
+@app.route("/train/<int:client_id>/workouts/<int:workout_id>/update-routine", methods=["POST"])
+@login_required
+def workout_update_routine(client_id, workout_id):
+    client = library_client(client_id)
+    workout = own_workout(client, workout_id)
+    routine = own_routine(client, workout.routine_id or 0) if workout.finished_at else abort(400)
+    if not can_edit(routine):
+        abort(403)
+    routine.items = routine_items_from(workout)
+    routine.updated_at = utc_now()
+    db.session.commit()
+    return redirect(url_for("workout_page", client_id=client.id, workout_id=workout.id,
+                            msg=t("{name} updated. Next time starts from today's sets.", name=routine.name)))
 
 
 @app.route("/train/<int:client_id>/workouts/<int:workout_id>/discard", methods=["POST"])
@@ -516,6 +555,102 @@ def train_history(client_id):
         active=active_workout(client.id),
         msg=request.args.get("msg"), err=request.args.get("err"),
     )
+
+
+# =========================
+# One exercise's history, progress and records (the tabs on the exercise page)
+# =========================
+MEDALS = ("gold", "silver", "bronze")
+
+
+def exercise_client():
+    """Whose numbers the exercise page shows: ?client= (the coach, or that client), else the viewer's own."""
+    client_id = request.args.get("client", type=int)
+    if client_id:
+        return library_client(client_id)
+    if is_admin():
+        return personal_client_for(current_user())
+    own = current_client_id()
+    return db.session.get(Client, own) if own else None
+
+
+def short_when(dt):
+    local = to_local(dt)
+    return f"{local.day} {month_name(local.month)[:3]} {local.year}"
+
+
+def exercise_tabs(exercise_id):
+    client = exercise_client()
+    stats = {"client": client, "sessions": [], "records": [], "series": [], "metrics": [], "totals": None}
+    if not client:
+        return {"stats": stats}
+    rows = (db.session.query(WorkoutSet, Workout).join(Workout, Workout.id == WorkoutSet.workout_id)
+            .filter(WorkoutSet.client_id == client.id, WorkoutSet.exercise_id == exercise_id,
+                    Workout.finished_at.isnot(None))
+            .order_by(WorkoutSet.workout_id, WorkoutSet.exercise_index, WorkoutSet.position).all())
+    if not rows:
+        return {"stats": stats}
+
+    def workout_url(w):
+        return url_for("workout_page", client_id=client.id, workout_id=w.id)
+
+    # Records: the three best workouts for each kind, by their best set (ties go to whoever got
+    # there first), so one session can't take two medals of the same kind.
+    candidates = {k: {} for k in RECORDS}
+    for s, w in rows:
+        if s.set_type != "warmup":
+            for key, value in set_metrics(s.kg, s.reps).items():
+                held = candidates[key].get(w.id)
+                if not held or value > held[0]:
+                    candidates[key][w.id] = (value, s, w)
+    best_rank = {}
+    for key in RECORDS:
+        top = sorted(candidates[key].values(), key=lambda c: (-c[0], c[1].id))[:3]
+        if not top:
+            continue
+        entries = []
+        for rank, (value, s, w) in enumerate(top):
+            best_rank[s.id] = min(best_rank.get(s.id, 9), rank)
+            entries.append({"medal": MEDALS[rank], "value": record_value(key, value), "set": set_line(s.kg, s.reps),
+                            "when": short_when(w.started_at), "url": workout_url(w)})
+        stats["records"].append({"label": record_label(key), "entries": entries})
+
+    # History, newest first; progress, oldest first.
+    sessions = {}
+    order = []
+    for s, w in rows:
+        if w.id not in sessions:
+            sessions[w.id] = {"w": w, "sets": [], "number": 0}
+            order.append(w.id)
+        entry = sessions[w.id]
+        if s.set_type != "warmup":
+            entry["number"] += 1
+        label = str(entry["number"]) if s.set_type == "normal" else t({"warmup": "W", "drop": "D", "failure": "F"}[s.set_type])
+        rank = best_rank.get(s.id)
+        entry["sets"].append({"label": label, "type": s.set_type, "text": set_line(s.kg, s.reps), "s": s,
+                              "e1rm": fmt_kg(e1rm(s.kg, s.reps)) if e1rm(s.kg, s.reps) else None,
+                              "medal": MEDALS[rank] if rank is not None else None})
+    weighted = any(s.kg for s, _ in rows)
+    for wid in order:
+        entry = sessions[wid]
+        work = [x["s"] for x in entry["sets"] if x["type"] != "warmup"] or [x["s"] for x in entry["sets"]]
+        point = {"t": iso_utc(entry["w"].started_at), "label": short_when(entry["w"].started_at), "name": entry["w"].name}
+        if weighted:
+            point["e1rm"] = max((e1rm(s.kg, s.reps) or 0) for s in work)
+            point["weight"] = max((s.kg or 0) for s in work)
+            point["volume"] = round(sum((s.kg or 0) * s.reps for s in work), 1)
+        else:
+            point["reps"] = max(s.reps for s in work)
+            point["total"] = sum(s.reps for s in work)
+        stats["series"].append(point)
+    stats["metrics"] = ([("e1rm", t("Best 1RM"), "kg"), ("weight", t("Heaviest weight"), "kg"), ("volume", t("Volume"), "kg")]
+                        if weighted else [("reps", t("Most reps"), ""), ("total", t("Total reps"), "")])
+    stats["sessions"] = [{"w": sessions[wid]["w"], "when": when_label(sessions[wid]["w"].started_at),
+                          "url": workout_url(sessions[wid]["w"]), "sets": sessions[wid]["sets"]}
+                         for wid in reversed(order[-30:])]
+    stats["totals"] = {"workouts": len(order), "sets": len(rows), "reps": sum(s.reps for s, _ in rows),
+                       "volume": round(sum((s.kg or 0) * s.reps for s, _ in rows))}
+    return {"stats": stats}
 
 
 @app.context_processor
