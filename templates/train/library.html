@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "ui.html" import icon, top, flash, csrf, button %}
-{% from "train/parts.html" import lib_tabs, tile, chevron, routine_row with context %}
+{% from "train/parts.html" import lib_tabs, tile, chevron, routine_row, workout_cta with context %}
 {% set title = title_text %}
+{% set hide_livebar = True %}
 
 {% block content %}
 {% call top(title_text, back_href=url_for('client_profile', client_id=client.id) if coach_viewing_client else None) %}
@@ -9,6 +10,7 @@
 {% endcall %}
 
 {{ flash(msg, err) }}
+{{ workout_cta(client, active) }}
 {{ lib_tabs(client, view) }}
 
 {% if view == "programs" %}

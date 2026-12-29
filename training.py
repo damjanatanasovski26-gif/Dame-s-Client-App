@@ -65,6 +65,8 @@ class Routine(db.Model):
 
 def delete_client_training(client_id):
     """Called by delete_client_data before the client row goes."""
+    from workouts import delete_client_workouts  # workouts.py imports this module
+    delete_client_workouts(client_id)
     Routine.query.filter_by(client_id=client_id).delete(synchronize_session=False)
     TrainingProgram.query.filter_by(client_id=client_id).delete(synchronize_session=False)
 
@@ -120,7 +122,7 @@ def library_title(client):
 # Routine content
 # =========================
 def initials(name):
-    words = (name or "?").split()
+    words = [w for w in (name or "").split() if w[:1].isalnum()] or ["?"]
     return (words[0][:1] + (words[1][:1] if len(words) > 1 else "")) or "?"
 
 
@@ -239,6 +241,11 @@ def next_position(program_id):
     return (last or 0) + 1
 
 
+def active_workout(client_id):
+    from workouts import active_workout as running  # workouts.py imports this module
+    return running(client_id)
+
+
 def picker_rows():
     """The exercise list the routine editor searches: id, name, equipment, primary muscles, all muscles."""
     return [[e["id"], e["name"], e["equipment"], e["primary"], [m["name"] for m in e["muscles"]]]
@@ -255,6 +262,8 @@ def train_home():
         client = personal_client_for(current_user(), create=True)
     else:
         client = get_or_404(Client, current_client_id())
+    if request.args.get("view") == "history":
+        return redirect(url_for("train_history", client_id=client.id))
     return redirect(url_for("train_library", client_id=client.id, **request.args))
 
 
@@ -279,6 +288,7 @@ def train_library(client_id):
         programs=[{"p": p, "count": counts.get(p.id, 0)} for p in programs],
         routines=[{"r": r, "count": len(r.items or []), "program": names.get(r.program_id),
                    "initials": initials(r.name), "color": tile_color(r.id)} for r in routines],
+        active=active_workout(client.id),
         msg=request.args.get("msg"), err=request.args.get("err"),
     )
 

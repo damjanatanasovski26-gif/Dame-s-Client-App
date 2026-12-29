@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "ui.html" import icon, top, flash, button %}
+{% from "train/parts.html" import lib_tabs, workout_cta, medal with context %}
+{% set title = t("History") %}
+{% set hide_livebar = True %}
+
+{% block content %}
+{% call top(title_text, back_href=url_for('client_profile', client_id=client.id) if coach_viewing_client else None) %}{% endcall %}
+
+{{ flash(msg, err) }}
+{{ workout_cta(client, active) }}
+{{ lib_tabs(client, "history") }}
+
+{% for row in workouts %}
+<a class="ui-card ui-whist" href="{{ url_for('workout_page', client_id=client.id, workout_id=row.w.id) }}" data-ds-nav>
+  <span class="ui-whist__head">
+    <span class="ui-row__title">{{ row.w.name }}</span>
+    {% if row.w.record_count %}{{ medal("gold", row.w.record_count, t("1 new record") if row.w.record_count == 1 else t("{n} new records", n=row.w.record_count)) }}{% endif %}
+  </span>
+  <span class="ui-row__sub">{{ row.when }}{% if row.w.logged_by == "coach" and not viewer_is_admin %} · {{ t("Logged by your coach") }}{% endif %}</span>
+  <span class="ui-whist__stats">
+    <span>{{ icon("clock", 14) }} {{ row.duration }}</span>
+    <span>{{ row.w.volume|mkd }} kg</span>
+    <span>{{ t("1 set") if row.w.set_count == 1 else t("{n} sets", n=row.w.set_count) }}</span>
+  </span>
+  {% if row.lines %}
+  <span class="ui-whist__ex">
+    {% for line in row.lines %}<span>{{ line }}</span>{% endfor %}
+    {% if row.more %}<span class="ui-muted">{{ t("+{n} more", n=row.more) }}</span>{% endif %}
+  </span>
+  {% endif %}
+</a>
+{% else %}
+<section class="ui-card">
+  <div class="ui-empty">{{ icon("clock") }}<span>{{ t("No workouts yet. Start one from a routine, or start an empty workout.") }}</span></div>
+</section>
+{% endfor %}
+
+{% if more %}
+{{ button(t("Show older"), href=url_for('train_history', client_id=client.id, page=page + 1), variant="secondary", block=True, nav=True) }}
+{% endif %}
+{% endblock %}

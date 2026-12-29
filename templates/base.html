@@ -16,7 +16,8 @@
   <link rel="preload" href="{{ url_for('static', filename='fonts/Manrope-Variable.woff2') }}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v={{ asset_v('css/app.css') }}">
 </head>
-<body class="ui {{ 'ui--no-nav ' if no_nav else '' }}{{ page_class or '' }}">
+{%- set show_livebar = live_workout and not no_nav and not hide_livebar -%}
+<body class="ui {{ 'ui--no-nav ' if no_nav else '' }}{{ 'ui--livebar ' if show_livebar else '' }}{{ page_class or '' }}">
   <div id="installPromptModal" class="ui-sheet-backdrop" data-ds-modal>
     <div class="ui-sheet" role="dialog" aria-modal="true" aria-labelledby="installPromptTitle">
       <div class="ui-sheet__grabber"></div>
@@ -44,6 +45,13 @@
 
   <div id="dsPageRoot">
     {% block content %}{% endblock %}
+    {% if show_livebar %}
+      <a class="ui-livebar" href="{{ live_workout.url }}" data-ds-nav>
+        <span class="ui-livecard__dot" aria-hidden="true"></span>
+        <span class="ui-livebar__text"><b>{{ t("Workout in progress") }}</b><span>{{ live_workout.name }} · <span data-live-since="{{ live_workout.started }}"></span></span></span>
+        <span class="ui-livebar__go">{{ t("Resume") }}</span>
+      </a>
+    {% endif %}
     {% if not no_nav %}
       {% set active = nav or "" %}
       <nav class="ui-nav" aria-label="{{ t('Main menu') }}">
@@ -145,6 +153,22 @@
           render(resolved.toggle, resolved.input);
         });
       }
+    })();
+
+    (function () {
+      // Running workout clocks ([data-live-since], an ISO time): the bar above the menu, the library card.
+      function clock(ms) {
+        const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+        return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(s % 60).padStart(2, "0");
+      }
+      function tick() {
+        document.querySelectorAll("[data-live-since]").forEach(function (el) {
+          el.textContent = clock(Date.now() - Date.parse(el.getAttribute("data-live-since")));
+        });
+      }
+      tick();
+      window.setInterval(tick, 1000);
+      window.addEventListener("ds:content-updated", tick);
     })();
 
     (function () {

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "ui.html" import icon, top %}
+{% from "train/parts.html" import picker_sheet, picker_js, picker_text %}
 {% set title = t("Edit routine") if routine else t("New routine") %}
 
 {% block content %}
@@ -30,35 +31,7 @@
 <p class="ui-muted ui-small" id="rxHint" hidden>{{ t("Tap a set number to mark it as a warm-up (W), drop set (D) or set to failure (F).") }}</p>
 <button type="button" class="ui-btn ui-btn--primary ui-btn--block" id="rxAdd">{{ icon("plus") }}{{ t("Add exercise") }}</button>
 
-{# Exercise picker #}
-<div id="pickSheet" class="ui-sheet-backdrop" data-ds-modal>
-  <div class="ui-sheet ui-picker" role="dialog" aria-modal="true" aria-labelledby="pickSheet-title">
-    <div class="ui-sheet__grabber"></div>
-    <div class="ui-sheet__head">
-      <h2 class="ui-sheet__title" id="pickSheet-title">{{ t("Add exercises") }}</h2>
-      <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-close>{{ t("Cancel") }}</button>
-    </div>
-    <div class="ui-search">
-      {{ icon("search") }}
-      <input class="ui-input" type="search" id="pickSearch" placeholder="{{ t('Search exercises') }}" autocomplete="off" enterkeyhint="search" aria-label="{{ t('Search exercises') }}">
-    </div>
-    <div class="ui-fields-2">
-      <select class="ui-select" id="pickEquip" aria-label="{{ t('Equipment') }}">
-        <option value="">{{ t("All equipment") }}</option>
-        {% for key, label in equipment_options %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
-      </select>
-      <select class="ui-select" id="pickMuscle" aria-label="{{ t('Muscle') }}">
-        <option value="">{{ t("All muscles") }}</option>
-        {% for key, label in muscle_options %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="ui-rows ui-picker__list" id="pickList"></div>
-    <p class="ui-muted ui-small" id="pickMore" hidden></p>
-    <div class="ui-picker__foot">
-      <button type="button" class="ui-btn ui-btn--primary ui-btn--block" id="pickDone" disabled></button>
-    </div>
-  </div>
-</div>
+{{ picker_sheet(equipment_options, muscle_options) }}
 
 <div hidden id="rxIcons">
   {% for key, label in equipment_options %}<span data-eq="{{ key }}" data-label="{{ label }}">{{ icon("eq-" ~ key) }}</span>{% endfor %}
@@ -90,6 +63,8 @@
 }|tojson }}</script>
 <script>
   (function () {
+{{ picker_js() }}
+    const PICK_TEXT = {{ picker_text() }};
     const config = document.getElementById("rxData");
     if (!config) return;
     const D = JSON.parse(config.textContent);
@@ -207,69 +182,16 @@
     }
 
     // ----- Picker -----
-    const pickSheet = document.getElementById("pickSheet");
-    const pickSearch = document.getElementById("pickSearch");
-    const pickEquip = document.getElementById("pickEquip");
-    const pickMuscle = document.getElementById("pickMuscle");
-    const pickList = document.getElementById("pickList");
-    const pickMore = document.getElementById("pickMore");
-    const pickDone = document.getElementById("pickDone");
-    const LIMIT = 80;
-    let picked = [];
-    function fold(s) { return (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
-    const hay = {};
-    D.rows.forEach(function (r) { hay[r[0]] = fold(r[1] + " " + r[2] + " " + (eqLabels[r[2]] || "") + " " + r[4].map(function (m) { return m + " " + (D.muscles[m] || ""); }).join(" ")); });
-
-    function drawPicker() {
-      const words = fold(pickSearch.value).split(/\s+/).filter(Boolean);
-      const eq = pickEquip.value, m = pickMuscle.value;
-      const found = D.rows.filter(function (r) {
-        return (!eq || r[2] === eq) && (!m || r[3].indexOf(m) !== -1) && words.every(function (w) { return hay[r[0]].indexOf(w) !== -1; });
-      });
-      pickList.textContent = "";
-      found.slice(0, LIMIT).forEach(function (r) {
-        const b = el("button", "ui-row ui-pick");
-        b.type = "button";
-        b.setAttribute("aria-pressed", String(picked.indexOf(r[0]) !== -1));
-        const ic = el("span", "ui-section__icon"); ic.innerHTML = icons["eq-" + r[2]] || "";
-        const main = el("span", "ui-row__main");
-        main.append(el("span", "ui-row__title", r[1]), el("span", "ui-row__sub", r[3].map(function (x) { return D.muscles[x] || x; }).join(", ") + " · " + (eqLabels[r[2]] || "")));
-        const check = el("span", "ui-pick__check"); check.innerHTML = icons.check;
-        b.append(ic, main, check);
-        b.addEventListener("click", function () {
-          const at = picked.indexOf(r[0]);
-          if (at === -1) picked.push(r[0]); else picked.splice(at, 1);
-          b.setAttribute("aria-pressed", String(at === -1));
-          updateDone();
-        });
-        pickList.append(b);
-      });
-      if (!found.length) pickList.append(el("div", "ui-empty", T.none));
-      pickMore.hidden = found.length <= LIMIT;
-      pickMore.textContent = T.more.replace("{shown}", LIMIT).replace("{n}", found.length);
-    }
-    function updateDone() {
-      pickDone.disabled = picked.length === 0;
-      pickDone.textContent = picked.length === 0 ? T.pick : (picked.length === 1 ? T.add_one : T.add_n.replace("{n}", picked.length));
-    }
-    let typing = 0;
-    pickSearch.addEventListener("input", function () { clearTimeout(typing); typing = setTimeout(drawPicker, 120); });
-    pickEquip.addEventListener("change", drawPicker);
-    pickMuscle.addEventListener("change", drawPicker);
-    document.getElementById("rxAdd").addEventListener("click", function () {
-      picked = [];
-      updateDone();
-      drawPicker();
-      pickSheet.classList.add("is-open");
+    const picker = trainPicker({
+      rows: D.rows, muscles: D.muscles, eqLabels: eqLabels, icons: icons, text: PICK_TEXT,
+      onDone: function (ids) {
+        ids.forEach(function (id) { items.push({ id: id, rest: 0, note: "", sets: [0, 1, 2].map(function () { return { kg: null, reps: null, type: "normal" }; }) }); });
+        touch();
+        render();
+        if (list.lastElementChild) list.lastElementChild.scrollIntoView({ behavior: "smooth", block: "center" });
+      },
     });
-    pickDone.addEventListener("click", function () {
-      picked.forEach(function (id) { items.push({ id: id, rest: 0, note: "", sets: [0, 1, 2].map(function () { return { kg: null, reps: null, type: "normal" }; }) }); });
-      picked = [];
-      pickSheet.classList.remove("is-open");
-      touch();
-      render();
-      if (list.lastElementChild) list.lastElementChild.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
+    document.getElementById("rxAdd").addEventListener("click", function () { picker.open(); });
 
     // ----- Save -----
     function fail(text) {

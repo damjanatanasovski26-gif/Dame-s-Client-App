@@ -1,0 +1,586 @@
+{% extends "base.html" %}
+{% from "ui.html" import icon, top, flash, csrf, sheet %}
+{% from "train/parts.html" import picker_sheet, picker_js, picker_text %}
+{% set title = workout.name %}
+
+{% block content %}
+{% call top(workout.name, eyebrow=t("Workout"), back_href=back_href) %}
+  <button type="button" class="ui-btn ui-btn--primary ui-btn--sm" id="woFinish">{{ t("Finish") }}</button>
+{% endcall %}
+
+{{ flash(None, err) }}
+<div class="ui-toast ui-toast--bad" id="woError" role="alert" hidden>{{ icon("alert", 18) }}<span></span></div>
+
+<section class="ui-routinestats ui-wstats" aria-label="{{ t('Summary') }}">
+  <div><span class="ui-label">{{ t("Duration") }}</span><b class="num" id="woTime">0:00</b></div>
+  <div><span class="ui-label">{{ t("Volume") }}</span><b class="num"><span id="woVolume">0</span> <small>kg</small></b></div>
+  <div><span class="ui-label">{{ t("Sets") }}</span><b class="num" id="woSets">0</b></div>
+</section>
+
+<div id="woList" class="ui-rxlist"></div>
+<div class="ui-empty" id="woEmpty" hidden>{{ icon("strength") }}<span>{{ t("Add an exercise to get going.") }}</span></div>
+<button type="button" class="ui-btn ui-btn--primary ui-btn--block" id="woAdd">{{ icon("plus") }}{{ t("Add exercise") }}</button>
+<form action="{{ url_for('workout_discard', client_id=client.id, workout_id=workout.id) }}" method="POST" data-ds-confirm="{{ t('Discard this workout? Nothing from it will be saved.') }}">
+  {{ csrf() }}
+  <button type="submit" class="ui-btn ui-btn--quiet ui-btn--block ui-wdiscard">{{ t("Discard workout") }}</button>
+</form>
+<div class="ui-wspacer" aria-hidden="true"></div>
+
+<div class="ui-restbar" id="restBar" hidden>
+  <div class="ui-restbar__fill" id="restFill"></div>
+  <button type="button" class="ui-restbar__btn" data-rest="-15" aria-label="{{ t('15 seconds less') }}">−15</button>
+  <div class="ui-restbar__time" role="timer"><span class="ui-label">{{ t("Rest") }}</span><b class="num" id="restTime">0:00</b></div>
+  <button type="button" class="ui-restbar__btn" data-rest="15" aria-label="{{ t('15 seconds more') }}">+15</button>
+  <button type="button" class="ui-btn ui-btn--primary ui-btn--sm" id="restSkip">{{ t("Skip") }}</button>
+</div>
+
+<div class="ui-prtoast" id="prToast" role="status" hidden>
+  <span class="ui-medal ui-medal--gold">PR</span>
+  <span><b id="prTitle"></b><span id="prText"></span></span>
+</div>
+
+{% call sheet("setSheet", t("Set")) %}
+  <div class="ui-rows">
+    {% for key, label, letter in [("normal", t("Normal set"), "1"), ("warmup", t("Warm-up set"), t("W")), ("drop", t("Drop set"), t("D")), ("failure", t("Set to failure"), t("F"))] %}
+    <button type="button" class="ui-row" data-type="{{ key }}"><span class="ui-setno ui-setno--{{ key }} ui-setno--static">{{ letter }}</span><span class="ui-row__main"><span class="ui-row__title">{{ label }}</span></span></button>
+    {% endfor %}
+    <button type="button" class="ui-row ui-row--danger" data-remove>{{ icon("trash") }}<span class="ui-row__main"><span class="ui-row__title">{{ t("Remove set") }}</span></span></button>
+  </div>
+{% endcall %}
+
+{% call sheet("finishSheet", t("Finish workout")) %}
+  <p class="ui-sheet__text" id="finSummary"></p>
+  <div class="ui-toast ui-toast--bad" id="finError" role="alert" hidden>{{ icon("alert", 18) }}<span></span></div>
+  <div class="ui-form">
+    <div class="ui-field">
+      <label class="ui-field__label" for="finName">{{ t("Name") }}</label>
+      <input class="ui-input" id="finName" maxlength="80" autocomplete="off">
+    </div>
+    <div class="ui-field">
+      <label class="ui-field__label" for="finMinutes">{{ t("Duration (minutes)") }}</label>
+      <input class="ui-input" id="finMinutes" type="number" inputmode="numeric" min="1" max="1440">
+    </div>
+    <div class="ui-field">
+      <label class="ui-field__label" for="finNote">{{ t("Note") }}</label>
+      <textarea class="ui-input" id="finNote" rows="2" maxlength="300" placeholder="{{ t('How did it go?') }}"></textarea>
+    </div>
+    <button type="button" class="ui-btn ui-btn--primary ui-btn--block" id="finSave">{{ t("Save workout") }}</button>
+  </div>
+{% endcall %}
+
+{{ picker_sheet(equipment_options, muscle_options) }}
+
+<div hidden id="woIcons">
+  {% for key, label in equipment_options %}<span data-eq="{{ key }}" data-label="{{ label }}">{{ icon("eq-" ~ key) }}</span>{% endfor %}
+  <span data-icon="more">{{ icon("more") }}</span>
+  <span data-icon="clock">{{ icon("clock", 16) }}</span>
+  <span data-icon="check">{{ icon("check", 18) }}</span>
+</div>
+<script type="application/json" id="woData">{{ {
+  "workout_id": workout.id,
+  "name": workout.name,
+  "draft": draft,
+  "info": info,
+  "started": started,
+  "rows": picker_rows,
+  "muscles": dict(muscle_options),
+  "rest": rest_choices,
+  "save_url": url_for("workout_save_draft", client_id=client.id, workout_id=workout.id),
+  "finish_url": url_for("workout_finish", client_id=client.id, workout_id=workout.id),
+  "info_url": url_for("workout_exercise_info", client_id=client.id),
+  "exercise_url": url_for("exercise_detail", exercise_id="__id__"),
+  "csrf": csrf_token(),
+  "text": {
+    "set": t("Set"), "previous": t("Previous"), "kg": t("Kg"), "reps": t("Reps"), "add_set": t("Add set"),
+    "note": t("Add note…"), "rest": t("Rest timer"), "off": t("Off"),
+    "up": t("Move up"), "down": t("Move down"), "remove": t("Remove exercise"),
+    "remove_done": t("Remove this exercise and its checked sets?"),
+    "done_of": t("{done} of {n} sets done"), "check": t("Mark set {n} done"),
+    "need_reps": t("Enter the reps first."), "bad_number": t("Check the kg and reps: use numbers from 0 to 1000."),
+    "none_done": t("Check off at least one set to finish."),
+    "unchecked_one": t("1 set isn't checked off and won't be saved. Finish anyway?"),
+    "unchecked": t("{n} sets aren't checked off and won't be saved. Finish anyway?"),
+    "summary": t("{time} · {sets} sets · {kg} kg"),
+    "new_pr": t("New PR!"), "saving": t("Saving…"), "save": t("Save workout"),
+    "failed": t("Couldn't save the workout. Try again."),
+    "types": {"normal": "", "warmup": t("W"), "drop": t("D"), "failure": t("F")},
+    "records": {"weight": t("Heaviest weight"), "e1rm": t("Best 1RM"), "volume": t("Best set volume"), "reps": t("Most reps")},
+    "reps_unit": t("reps"),
+  },
+}|tojson }}</script>
+<script>
+  (function () {
+{{ picker_js() }}
+    const PICK_TEXT = {{ picker_text() }};
+    const config = document.getElementById("woData");
+    if (!config) return;
+    const D = JSON.parse(config.textContent);
+    const T = D.text;
+    const list = document.getElementById("woList");
+    const empty = document.getElementById("woEmpty");
+    const errorBox = document.getElementById("woError");
+    const timeEl = document.getElementById("woTime");
+    const volumeEl = document.getElementById("woVolume");
+    const setsEl = document.getElementById("woSets");
+    const restBar = document.getElementById("restBar");
+    const restTime = document.getElementById("restTime");
+    const restFill = document.getElementById("restFill");
+    const TYPES = ["normal", "warmup", "drop", "failure"];
+    const KEY = "workout-" + D.workout_id;
+    const started = Date.parse(D.started);
+
+    const icons = {};
+    const eqLabels = {};
+    document.querySelectorAll("#woIcons [data-eq]").forEach(function (n) { icons["eq-" + n.dataset.eq] = n.innerHTML; eqLabels[n.dataset.eq] = n.dataset.label; });
+    document.querySelectorAll("#woIcons [data-icon]").forEach(function (n) { icons[n.dataset.icon] = n.innerHTML; });
+    const catalog = {};
+    D.rows.forEach(function (r) { catalog[r[0]] = { id: r[0], name: r[1], eq: r[2], primary: r[3] }; });
+    const info = D.info || {};
+
+    function el(tag, cls, text) {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text != null) node.textContent = text;
+      return node;
+    }
+    function str(v) { return v == null ? "" : String(v); }
+    function kgOf(v) { if (v === "" || v == null) return null; const n = Number(String(v).replace(",", ".")); return isFinite(n) ? n : NaN; }
+    function repsOf(v) { const n = parseInt(String(v), 10); return isFinite(n) ? n : null; }
+    function fmtKg(n) { return String(Math.round(n * 100) / 100); }
+    function thousands(n) { return Math.round(n).toLocaleString("en-US"); }
+    function clock(ms) {
+      const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+      return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(s % 60).padStart(2, "0");
+    }
+    function restText(s) { return !s ? T.off : (s >= 60 ? Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") : s + "s"); }
+    function prevText(p) { return !p ? "–" : (p[0] ? fmtKg(p[0]) + " kg × " + p[1] : "× " + p[1]); }
+
+    // ----- State: the server's copy, or this phone's if it is newer (saved while offline) -----
+    // Old workouts' copies on this phone go: they were finished or discarded.
+    try {
+      Object.keys(localStorage).forEach(function (k) { if (k.indexOf("workout-") === 0 && k !== KEY) localStorage.removeItem(k); });
+    } catch (_) {}
+    const state = (function () {
+      let local = null;
+      try { local = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (_) {}
+      const server = D.draft || { items: [] };
+      const pick = local && Array.isArray(local.items) && (local.saved || 0) > (server.saved || 0) ? local : server;
+      return {
+        items: (pick.items || []).filter(function (i) { return i && catalog[i.id]; }).map(function (i) {
+          return {
+            id: i.id, rest: Number(i.rest) || 0, note: i.note || "",
+            sets: (i.sets || []).map(function (s) {
+              return { kg: str(s.kg), reps: str(s.reps), type: TYPES.indexOf(s.type) === -1 ? "normal" : s.type, done: !!s.done };
+            }),
+          };
+        }),
+        rest: pick.rest && pick.rest.end > Date.now() ? pick.rest : null,
+        saved: pick.saved || 0,
+      };
+    })();
+
+    // ----- Saving as you go: to this phone at once, to the server shortly after -----
+    let saveTimer = 0, sending = false, pending = false, finished = false;
+    function snapshot() { return { items: state.items, rest: state.rest, saved: state.saved }; }
+    function persist() {
+      state.saved = Date.now();
+      try { localStorage.setItem(KEY, JSON.stringify(snapshot())); } catch (_) {}
+      pending = true;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(send, 800);
+    }
+    function send(keepalive) {
+      if (!pending || finished) return;
+      if (sending && keepalive !== true) { clearTimeout(saveTimer); saveTimer = setTimeout(send, 800); return; }
+      pending = false;
+      sending = true;
+      fetch(D.save_url, {
+        method: "POST", credentials: "same-origin", keepalive: keepalive === true,
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": D.csrf, "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify({ draft: snapshot() }),
+      }).then(function (resp) {
+        if (resp.status === 409) { finished = true; window.location.reload(); return; }
+        if (!resp.ok) throw new Error("save");
+      }).catch(function () {
+        pending = true;
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(send, 5000);
+      }).then(function () { sending = false; });
+    }
+
+    // ----- Records, worked out like the server does when the workout is saved -----
+    function metrics(kg, reps) {
+      if (!reps) return {};
+      if (kg && kg > 0) return { weight: kg, e1rm: reps === 1 ? kg : Math.round(kg * (1 + reps / 30) * 10) / 10, volume: Math.round(kg * reps * 100) / 100 };
+      return { reps: reps };
+    }
+    let records = [];
+    function computeRecords() {
+      records = state.items.map(function (item) {
+        const inf = info[item.id];
+        const running = Object.assign({}, inf && inf.best);
+        return item.sets.map(function (s) {
+          const found = [];
+          if (!inf || !inf.seen || !s.done || s.type === "warmup") return found;
+          const m = metrics(kgOf(s.kg), repsOf(s.reps));
+          Object.keys(m).forEach(function (k) { if (m[k] > (running[k] || 0)) { running[k] = m[k]; found.push(k); } });
+          return found;
+        });
+      });
+    }
+
+    // ----- Drawing -----
+    function totals() {
+      let volume = 0, sets = 0;
+      state.items.forEach(function (item) {
+        item.sets.forEach(function (s) {
+          if (!s.done) return;
+          sets += 1;
+          const kg = kgOf(s.kg), reps = repsOf(s.reps) || 0;
+          if (kg > 0) volume += kg * reps;
+        });
+      });
+      volumeEl.textContent = thousands(volume);
+      setsEl.textContent = String(sets);
+      return { volume: volume, sets: sets };
+    }
+
+    function input(value, placeholder, mode, label, onInput) {
+      const node = el("input", "ui-input ui-sets__input");
+      node.inputMode = mode;
+      node.value = value;
+      node.placeholder = placeholder;
+      node.setAttribute("aria-label", label);
+      node.addEventListener("input", onInput);
+      node.addEventListener("focus", function () { node.select(); });
+      return node;
+    }
+
+    function setRow(item, i, s, si, number) {
+      const prev = ((info[item.id] || {}).prev || [])[si];
+      const row = el("div", "ui-wsets__row" + (s.done ? " is-done" : ""));
+      const cell = el("span", "ui-wsets__cell");
+      const badge = el("button", "ui-setno ui-setno--" + s.type, s.type === "normal" ? String(number) : T.types[s.type]);
+      badge.type = "button";
+      badge.setAttribute("aria-label", T.set + " " + (si + 1));
+      badge.addEventListener("click", function () { openSetSheet(i, si); });
+      cell.append(badge);
+      const recs = (records[i] || [])[si] || [];
+      if (recs.length) {
+        const medal = el("span", "ui-medal ui-medal--gold ui-medal--corner", "PR");
+        medal.title = recs.map(function (k) { return T.records[k]; }).join(", ");
+        cell.append(medal);
+      }
+      const prevBtn = el("button", "ui-wsets__prev", prevText(prev));
+      prevBtn.type = "button";
+      prevBtn.disabled = !prev;
+      prevBtn.addEventListener("click", function () {
+        s.kg = str(prev[0]); s.reps = str(prev[1]);
+        persist(); render();
+      });
+      const kg = input(s.kg, prev && prev[0] != null ? fmtKg(prev[0]) : "–", "decimal", T.kg + " " + (si + 1), function () {
+        s.kg = kg.value.trim(); persist(); if (s.done) totals();
+      });
+      const reps = input(s.reps, prev ? String(prev[1]) : "–", "numeric", T.reps + " " + (si + 1), function () {
+        s.reps = reps.value.trim(); persist(); if (s.done) totals();
+      });
+      [kg, reps].forEach(function (n) { n.addEventListener("change", function () { if (s.done) render(); }); });
+      const check = el("button", "ui-wsets__check");
+      check.type = "button";
+      check.innerHTML = icons.check;
+      check.setAttribute("aria-pressed", String(s.done));
+      check.setAttribute("aria-label", T.check.replace("{n}", si + 1));
+      check.addEventListener("click", function () { toggle(i, si, kg, reps); });
+      row.append(cell, prevBtn, kg, reps, check);
+      return row;
+    }
+
+    function card(item, i) {
+      const ex = catalog[item.id];
+      const node = el("article", "ui-card ui-rx");
+      const head = el("div", "ui-rx__head");
+      const ic = el("span", "ui-section__icon"); ic.innerHTML = icons["eq-" + ex.eq] || "";
+      const title = el("a", "ui-row__main ui-wx__name");
+      title.href = D.exercise_url.replace("__id__", ex.id);
+      title.setAttribute("data-ds-nav", "");
+      const doneCount = item.sets.filter(function (s) { return s.done; }).length;
+      title.append(el("span", "ui-row__title", ex.name),
+                   el("span", "ui-row__sub" + (doneCount && doneCount === item.sets.length ? " ui-wx__all" : ""),
+                      T.done_of.replace("{done}", doneCount).replace("{n}", item.sets.length)));
+      const menu = el("details", "ui-menu");
+      const summary = el("summary", "ui-iconbtn"); summary.innerHTML = icons.more; summary.setAttribute("aria-label", ex.name);
+      const panel = el("div", "ui-menu__panel");
+      [[T.up, i > 0, function () { state.items.splice(i - 1, 0, state.items.splice(i, 1)[0]); }],
+       [T.down, i < state.items.length - 1, function () { state.items.splice(i + 1, 0, state.items.splice(i, 1)[0]); }],
+       [T.remove, true, null]].forEach(function (a, k) {
+        if (!a[1]) return;
+        const b = el("button", "ui-menu__item" + (k === 2 ? " ui-menu__item--danger" : ""), a[0]);
+        b.type = "button";
+        b.addEventListener("click", function () {
+          menu.open = false;
+          if (a[2]) { a[2](); persist(); render(); return; }
+          function drop() { state.items.splice(i, 1); persist(); render(); }
+          if (doneCount) dsShowConfirm(T.remove_done, drop); else drop();
+        });
+        panel.append(b);
+      });
+      menu.append(summary, panel);
+      head.append(ic, title, menu);
+
+      const note = el("input", "ui-rx__note");
+      note.value = item.note; note.placeholder = T.note; note.maxLength = 300; note.setAttribute("aria-label", T.note);
+      note.addEventListener("input", function () { item.note = note.value; persist(); });
+
+      const rest = el("label", "ui-rx__rest");
+      rest.innerHTML = icons.clock;
+      rest.append(el("span", null, T.rest + ":"));
+      const restSel = el("select");
+      D.rest.forEach(function (sec) { const o = el("option", null, restText(sec)); o.value = String(sec); if (sec === (item.rest || 0)) o.selected = true; restSel.append(o); });
+      restSel.addEventListener("change", function () { item.rest = Number(restSel.value); persist(); });
+      rest.append(restSel);
+
+      const sets = el("div", "ui-wsets");
+      const sh = el("div", "ui-wsets__head");
+      const checkHead = el("span"); checkHead.innerHTML = icons.check;
+      sh.append(el("span", null, T.set), el("span", null, T.previous), el("span", null, T.kg), el("span", null, T.reps), checkHead);
+      sets.append(sh);
+      let n = 0;
+      item.sets.forEach(function (s, si) { if (s.type !== "warmup") n += 1; sets.append(setRow(item, i, s, si, n)); });
+
+      const addSet = el("button", "ui-btn ui-btn--secondary ui-btn--sm ui-btn--block", "+ " + T.add_set);
+      addSet.type = "button";
+      addSet.addEventListener("click", function () {
+        const last = item.sets[item.sets.length - 1] || { kg: "", reps: "" };
+        if (item.sets.length >= 30) return;
+        item.sets.push({ kg: last.kg, reps: last.reps, type: "normal", done: false });
+        persist(); render();
+      });
+      node.append(head, note, rest, sets, addSet);
+      return node;
+    }
+
+    function render() {
+      computeRecords();
+      const y = window.scrollY;
+      list.textContent = "";
+      state.items.forEach(function (item, i) { list.append(card(item, i)); });
+      empty.hidden = state.items.length > 0;
+      totals();
+      window.scrollTo(0, y);
+    }
+
+    function fail(text) {
+      errorBox.querySelector("span").textContent = text;
+      errorBox.hidden = false;
+      clearTimeout(fail.timer);
+      fail.timer = setTimeout(function () { errorBox.hidden = true; }, 4000);
+    }
+
+    // ----- Checking a set off -----
+    function toggle(i, si, kgInput, repsInput) {
+      const item = state.items[i], s = item.sets[si];
+      if (s.done) { s.done = false; persist(); render(); return; }
+      const prev = ((info[item.id] || {}).prev || [])[si];
+      if (s.kg === "" && prev && prev[0] != null) s.kg = str(prev[0]);
+      if (s.reps === "" && prev && prev[1]) s.reps = str(prev[1]);
+      const reps = repsOf(s.reps), kg = kgOf(s.kg);
+      if (!(reps > 0)) { flag(repsInput); fail(T.need_reps); return; }
+      if (reps > 1000 || (kg !== null && !(kg >= 0 && kg <= 1000))) { flag(kg !== null && !(kg >= 0 && kg <= 1000) ? kgInput : repsInput); fail(T.bad_number); return; }
+      unlockAudio();
+      s.done = true;
+      persist();
+      render();
+      const recs = records[i][si];
+      if (recs.length) celebrate(item, s, recs, i, si);
+      if (item.rest > 0) startRest(item.rest);
+      if (navigator.vibrate) navigator.vibrate(12);
+    }
+    function flag(node) {
+      node.classList.add("is-invalid");
+      node.focus();
+      setTimeout(function () { node.classList.remove("is-invalid"); }, 1600);
+    }
+
+    const prToast = document.getElementById("prToast");
+    function celebrate(item, s, recs, i, si) {
+      const m = metrics(kgOf(s.kg), repsOf(s.reps));
+      document.getElementById("prTitle").textContent = T.new_pr + " " + catalog[item.id].name;
+      document.getElementById("prText").textContent = recs.map(function (k) {
+        return T.records[k] + ": " + (k === "reps" ? m[k] + " " + T.reps_unit : fmtKg(m[k]) + " kg");
+      }).join(" · ");
+      prToast.hidden = false;
+      prToast.style.animation = "none"; void prToast.offsetWidth; prToast.style.animation = "";
+      clearTimeout(celebrate.timer);
+      celebrate.timer = setTimeout(function () { prToast.hidden = true; }, 3500);
+      const row = list.children[i] && list.children[i].querySelectorAll(".ui-wsets__row")[si];
+      const medal = row && row.querySelector(".ui-medal");
+      if (medal) medal.classList.add("is-pop");
+      if (navigator.vibrate) navigator.vibrate([30, 60, 30]);
+    }
+    prToast.addEventListener("click", function () { prToast.hidden = true; });
+
+    // ----- Set type sheet -----
+    const setSheet = document.getElementById("setSheet");
+    let target = null;
+    function openSetSheet(i, si) {
+      target = [i, si];
+      setSheet.querySelector("[data-remove]").disabled = state.items[i].sets.length === 1;
+      setSheet.classList.add("is-open");
+    }
+    setSheet.querySelectorAll("[data-type]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (!target) return;
+        state.items[target[0]].sets[target[1]].type = b.dataset.type;
+        setSheet.classList.remove("is-open");
+        persist(); render();
+      });
+    });
+    setSheet.querySelector("[data-remove]").addEventListener("click", function () {
+      if (!target) return;
+      state.items[target[0]].sets.splice(target[1], 1);
+      setSheet.classList.remove("is-open");
+      persist(); render();
+    });
+
+    // ----- Rest timer: counts to a set time, so it stays right when the phone sleeps -----
+    let audio = null;
+    function unlockAudio() {
+      try {
+        if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+        if (audio.state === "suspended") audio.resume();
+      } catch (_) { audio = null; }
+    }
+    function beep() {
+      if (!audio) return;
+      try {
+        [0, 0.28].forEach(function (at) {
+          const o = audio.createOscillator(), g = audio.createGain(), t0 = audio.currentTime + at;
+          o.frequency.value = 880;
+          g.gain.setValueAtTime(0.0001, t0);
+          g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.2);
+          o.connect(g); g.connect(audio.destination);
+          o.start(t0); o.stop(t0 + 0.22);
+        });
+      } catch (_) {}
+    }
+    function startRest(seconds) { state.rest = { end: Date.now() + seconds * 1000, total: seconds }; persist(); tick(); }
+    restBar.querySelectorAll("[data-rest]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (!state.rest) return;
+        const delta = Number(b.dataset.rest);
+        state.rest.end += delta * 1000;
+        state.rest.total = Math.max(1, state.rest.total + delta);
+        if (state.rest.end <= Date.now()) state.rest = null;
+        persist(); tick();
+      });
+    });
+    document.getElementById("restSkip").addEventListener("click", function () { state.rest = null; persist(); tick(); });
+    function tick() {
+      timeEl.textContent = clock(Date.now() - started);
+      if (!state.rest) { restBar.hidden = true; return; }
+      const left = Math.ceil((state.rest.end - Date.now()) / 1000);
+      if (left <= 0) {
+        state.rest = null;
+        restBar.hidden = true;
+        persist();
+        if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+        beep();
+        return;
+      }
+      restBar.hidden = false;
+      restTime.textContent = clock(left * 1000);
+      restFill.style.transform = "scaleX(" + Math.min(1, left / state.rest.total) + ")";
+    }
+    const timer = setInterval(tick, 500);
+
+    // ----- Adding exercises -----
+    const picker = trainPicker({
+      rows: D.rows, muscles: D.muscles, eqLabels: eqLabels, icons: icons, text: PICK_TEXT,
+      onDone: function (ids) {
+        if (!ids.length) return;
+        ids.forEach(function (id) {
+          if (state.items.length >= 40) return;
+          state.items.push({ id: id, rest: 90, note: "", sets: [0, 1, 2].map(function () { return { kg: "", reps: "", type: "normal", done: false }; }) });
+        });
+        persist();
+        render();
+        if (list.lastElementChild) list.lastElementChild.scrollIntoView({ behavior: "smooth", block: "center" });
+        const missing = ids.filter(function (id) { return !info[id]; });
+        if (!missing.length) return;
+        fetch(D.info_url + "?ids=" + encodeURIComponent(missing.join(",")), { credentials: "same-origin", headers: { "X-Requested-With": "XMLHttpRequest" } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) { if (data && data.ok) { Object.assign(info, data.info); render(); } })
+          .catch(function () {});
+      },
+    });
+    document.getElementById("woAdd").addEventListener("click", function () { picker.open(); });
+
+    // ----- Finishing -----
+    const finishSheet = document.getElementById("finishSheet");
+    const finName = document.getElementById("finName");
+    const finMinutes = document.getElementById("finMinutes");
+    const finNote = document.getElementById("finNote");
+    const finSave = document.getElementById("finSave");
+    const finError = document.getElementById("finError");
+    document.getElementById("woFinish").addEventListener("click", function () {
+      const sum = totals();
+      if (!sum.sets) { fail(T.none_done); return; }
+      let open = 0;
+      state.items.forEach(function (item) { item.sets.forEach(function (s) { if (!s.done) open += 1; }); });
+      function go() {
+        const minutes = Math.max(1, Math.round((Date.now() - started) / 60000));
+        if (!finName.value) finName.value = D.name;
+        finMinutes.value = String(minutes);
+        document.getElementById("finSummary").textContent = T.summary
+          .replace("{time}", clock(Date.now() - started)).replace("{sets}", sum.sets).replace("{kg}", thousands(sum.volume));
+        finError.hidden = true;
+        finishSheet.classList.add("is-open");
+      }
+      if (open) dsShowConfirm(open === 1 ? T.unchecked_one : T.unchecked.replace("{n}", open), go); else go();
+    });
+    finSave.addEventListener("click", function () {
+      finSave.disabled = true;
+      finSave.textContent = T.saving;
+      finError.hidden = true;
+      fetch(D.finish_url, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": D.csrf, "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify({ items: state.items, name: finName.value, minutes: finMinutes.value, note: finNote.value }),
+      }).then(function (resp) {
+        return resp.json().catch(function () { return { ok: false }; });
+      }).then(function (data) {
+        if (!data.ok) throw new Error(data.error || T.failed);
+        finished = true;
+        clearTimeout(saveTimer);
+        try { localStorage.removeItem(KEY); } catch (_) {}
+        finishSheet.classList.remove("is-open");
+        if (window.dsNavigate) window.dsNavigate(data.url, { method: "GET" }); else window.location.href = data.url;
+      }).catch(function (e) {
+        finError.querySelector("span").textContent = e && e.message && e.message !== "Failed to fetch" ? e.message : T.failed;
+        finError.hidden = false;
+        finSave.disabled = false;
+        finSave.textContent = T.save;
+      });
+    });
+
+    // ----- Leaving: save what is pending; the workout keeps running -----
+    function flush() { if (pending) { clearTimeout(saveTimer); send(true); } }
+    function onHide() { if (document.visibilityState === "hidden") flush(); }
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("ds:content-updated", function gone() {
+      if (document.body.contains(list)) return;
+      flush();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("ds:content-updated", gone);
+    });
+
+    render();
+    tick();
+    if (state.saved > ((D.draft || {}).saved || 0)) { pending = true; send(); }
+  })();
+</script>
+{% endblock %}

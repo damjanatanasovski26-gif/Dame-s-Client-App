@@ -26,6 +26,7 @@ from app import app, db, ChatPhoto, add_months, get_current_plan, local_today, p
 import app as app_module
 import exercise_library
 import training
+import workouts
 
 
 @event.listens_for(Engine, "connect")
@@ -2505,6 +2506,110 @@ class TrainerAppTests(unittest.TestCase):
             self.assertEqual(training.Routine.query.filter_by(client_id=alice).count(), 0)
             self.assertEqual(training.TrainingProgram.query.filter_by(client_id=alice).count(), 0)
             self.assertEqual(training.Routine.query.filter_by(client_id=bob).count(), 2)
+
+    # ----- Workouts: live logging, history, records -----
+
+    def _start_workout(self, client_id, routine_id=None):
+        data = {"routine_id": routine_id} if routine_id else {}
+        resp = self.client.post(f"/train/{client_id}/workouts/start", data=data, follow_redirects=False)
+        self.assertEqual(resp.status_code, 302)
+        return resp.headers["Location"]
+
+    def _finish(self, url, items, **body):
+        return self.client.post(f"{url.split('?')[0]}/finish", json={"items": items, **body})
+
+    def test_workout_from_routine_saves_history_and_records(self):
+        client_id = self._create_client(name="Alice")
+        self._create_user("alice_user", "pass123", role="client", client_id=client_id)
+        self._login("alice_user", "pass123")
+        routine_id = int(self._save_routine(client_id).get_json()["url"].rsplit("/", 1)[1])
+
+        url = self._start_workout(client_id, routine_id)
+        page = self.client.get(url).data.decode()
+        self.assertIn("Chest &amp; Back A", page)
+        self.assertIn("barbell-bench-press", page)
+        # Only one workout at a time: starting again goes back to it.
+        self.assertTrue(self._start_workout(client_id).startswith(url))
+        self.assertIn("Workout in progress", self.client.get(f"/train/{client_id}").data.decode())
+        self.assertIn("ui-livebar", self.client.get(f"/client/{client_id}").data.decode())
+
+        # The draft is saved as you go; an older copy never overwrites a newer one.
+        draft = {"items": [{"id": "barbell-bench-press", "rest": 120, "note": "", "sets": [
+            {"kg": "60", "reps": "10", "type": "warmup", "done": True}]}], "saved": 2000}
+        self.assertEqual(self.client.post(f"{url}/draft", json={"draft": draft}).status_code, 200)
+        self.client.post(f"{url}/draft", json={"draft": {**draft, "items": [], "saved": 1000}})
+        with app.app_context():
+            workout = workouts.Workout.query.one()
+            self.assertEqual(len(workout.draft["items"]), 1)
+
+        self.assertEqual(self._finish(url, [{"id": "barbell-bench-press", "sets": [{"kg": 60, "reps": 10}]}]).status_code, 400)
+        resp = self._finish(url, [{"id": "barbell-bench-press", "rest": 120, "note": "Felt strong", "sets": [
+            {"kg": "60", "reps": "10", "type": "warmup", "done": True},
+            {"kg": "100", "reps": "6", "type": "normal", "done": True},
+            {"kg": "100", "reps": "5", "type": "normal", "done": False}]}], name="Push day", minutes=52)
+        self.assertEqual(resp.status_code, 200, resp.get_json())
+        summary = self.client.get(resp.get_json()["url"]).data.decode()
+        self.assertIn("Workout complete!", summary)
+        self.assertIn("1,200", summary)  # 60 x 10 + 100 x 6
+        self.assertIn("52 min", summary)
+        with app.app_context():
+            workout = workouts.Workout.query.one()
+            self.assertEqual((workout.name, workout.set_count, workout.record_count, workout.seconds), ("Push day", 2, 0, 52 * 60))
+            self.assertIsNone(workout.draft)
+        self.assertNotIn("ui-livebar", self.client.get(f"/client/{client_id}").data.decode())
+        self.assertIn("Push day", self.client.get(f"/train/{client_id}/history").data.decode())
+
+        # Next time: the previous sets show, and beating them earns records.
+        url = self._start_workout(client_id, routine_id)
+        info = self.client.get(f"/train/{client_id}/exercise-info?ids=barbell-bench-press").get_json()["info"]
+        self.assertEqual(info["barbell-bench-press"]["prev"], [[60.0, 10, "warmup"], [100.0, 6, "normal"]])
+        self.assertEqual(info["barbell-bench-press"]["best"]["weight"], 100.0)
+        resp = self._finish(url, [{"id": "barbell-bench-press", "sets": [
+            {"kg": "102.5", "reps": "5", "done": True},   # heavier, but its 1RM (119.6) is under 100 x 6 (120)
+            {"kg": "105", "reps": "5", "done": True}]}])  # 105 x 1.1667 = 122.5 beats 100 x 1.2 = 120
+        self.assertEqual(resp.status_code, 200)
+        with app.app_context():
+            sets = workouts.WorkoutSet.query.filter_by(workout_id=workouts.Workout.query.order_by(workouts.Workout.id.desc()).first().id).order_by(workouts.WorkoutSet.position).all()
+            self.assertEqual([s.records for s in sets], ["weight", "weight,e1rm"])
+            self.assertEqual(workouts.Workout.query.order_by(workouts.Workout.id.desc()).first().record_count, 2)
+        summary = self.client.get(resp.get_json()["url"]).data.decode()
+        self.assertIn("New records", summary)
+        self.assertIn("Heaviest weight", summary)
+        self.assertIn("105 kg", summary)
+
+    def test_workout_access_discard_and_cleanup(self):
+        alice = self._create_client(name="Alice")
+        bob = self._create_client(name="Bob")
+        self._create_user("alice_user", "pass123", role="client", client_id=alice)
+        self._create_user("coach", "pass123", role="admin")
+        self._login("coach", "pass123")
+        url = self._start_workout(alice)
+        self.assertEqual(self._finish(url, [{"id": "push-up", "sets": [{"reps": "20", "done": True}]}]).status_code, 200)
+        coach_logged = url
+        self.client.get("/logout")
+
+        self._login("alice_user", "pass123")
+        self.assertEqual(self.client.post(f"/train/{bob}/workouts/start").status_code, 403)
+        self.assertEqual(self.client.get(coach_logged).status_code, 200)
+        self.assertIn("Logged by your coach", self.client.get(f"/train/{alice}/history").data.decode())
+        self.assertEqual(self.client.post(f"{coach_logged}/delete").status_code, 403)
+        url = self._start_workout(alice)
+        self.client.post(f"{url}/discard")
+        with app.app_context():
+            self.assertEqual(workouts.Workout.query.count(), 1)
+        url = self._start_workout(alice)
+        self._finish(url, [{"id": "push-up", "sets": [{"reps": "25", "done": True}]}])
+        with app.app_context():
+            latest = workouts.Workout.query.order_by(workouts.Workout.id.desc()).first()
+            self.assertEqual(latest.record_count, 1)  # most reps, beating 20
+        self.assertEqual(self.client.post(f"{url}/delete").status_code, 302)
+        self.client.get("/logout")
+
+        self._login("coach", "pass123")
+        self.client.post(f"/delete/{alice}")
+        with app.app_context():
+            self.assertEqual(workouts.Workout.query.count(), 0)
+            self.assertEqual(workouts.WorkoutSet.query.count(), 0)
 
 if __name__ == "__main__":
     unittest.main()

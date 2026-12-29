@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "ui.html" import icon, top, flash, csrf, button, sheet %}
-{% from "train/parts.html" import tile, chevron %}
+{% from "train/parts.html" import tile, chevron, start_button with context %}
 {% set title = routine.name %}
 
 {% block content %}
@@ -55,9 +55,10 @@
   {% if not items %}<div class="ui-empty">{{ icon("strength") }}<span>{{ t("No exercises yet.") }}</span></div>{% endif %}
 </section>
 
-{% if editable %}
-<div class="ui-stickybar">
-  {{ button(t("Edit routine"), href=url_for('train_routine_edit', client_id=client.id, routine_id=routine.id), variant="secondary", icon_name="edit", block=True, nav=True) }}
+{% if items or editable %}
+<div class="ui-stickybar ui-stickybar--split">
+  {% if editable %}<a class="ui-btn ui-btn--secondary ui-stickybar__side" href="{{ url_for('train_routine_edit', client_id=client.id, routine_id=routine.id) }}" data-ds-nav aria-label="{{ t('Edit routine') }}">{{ icon("edit") }}</a>{% endif %}
+  {% if items %}{{ start_button(client, routine) }}{% endif %}
 </div>
 {% endif %}
 

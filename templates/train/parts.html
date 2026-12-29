@@ -1,5 +1,5 @@
 {#- Pieces shared by the training pages (library, program, routine). -#}
-{% from "ui.html" import icon %}
+{% from "ui.html" import icon, csrf %}
 
 {# Programs | Routines | Exercises, as in Lyfta's library. #}
 {% macro lib_tabs(client, active) -%}
@@ -7,6 +7,7 @@
   <a href="{{ (url_for('train_library', client_id=client.id, view='programs') if client else url_for('train_home', view='programs')) }}" data-ds-nav class="{{ 'is-active' if active == 'programs' }}"{% if active == 'programs' %} aria-current="page"{% endif %}>{{ t("Programs") }}</a>
   <a href="{{ (url_for('train_library', client_id=client.id, view='routines') if client else url_for('train_home', view='routines')) }}" data-ds-nav class="{{ 'is-active' if active == 'routines' }}"{% if active == 'routines' %} aria-current="page"{% endif %}>{{ t("Routines") }}</a>
   <a href="{{ url_for('exercise_library_page') }}" data-ds-nav class="{{ 'is-active' if active == 'exercises' }}"{% if active == 'exercises' %} aria-current="page"{% endif %}>{{ t("Exercises") }}</a>
+  <a href="{{ (url_for('train_history', client_id=client.id) if client else url_for('train_home', view='history')) }}" data-ds-nav class="{{ 'is-active' if active == 'history' }}"{% if active == 'history' %} aria-current="page"{% endif %}>{{ t("History") }}</a>
 </nav>
 {%- endmacro %}
 
@@ -18,14 +19,152 @@
 <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
 {%- endmacro %}
 
-{# One routine in a list: colour tile with its initials, name, how many exercises. #}
-{% macro routine_row(client, row, sub=None) -%}
-<a class="ui-row ui-tilerow" href="{{ url_for('train_routine', client_id=client.id, routine_id=row.r.id) }}" data-ds-nav>
-  {{ tile(row.initials, row.color) }}
+{# One routine in a list: colour tile with its initials, name, how many exercises, and a play
+   button that starts it (a form: starting writes, so it is never a plain link). #}
+{% macro routine_row(client, row, sub=None, play=True) -%}
+<div class="ui-row ui-tilerow ui-tilerow--play">
+  <a class="ui-tilerow__link" href="{{ url_for('train_routine', client_id=client.id, routine_id=row.r.id) }}" data-ds-nav>
+    {{ tile(row.initials, row.color) }}
+    <span class="ui-row__main">
+      <span class="ui-row__title">{{ row.r.name }}</span>
+      <span class="ui-row__sub">{{ t("1 exercise") if row.count == 1 else t("{n} exercises", n=row.count) }}{% if sub %} · {{ sub }}{% endif %}{% if row.r.created_by == "coach" and not viewer_is_admin %} · {{ t("From your coach") }}{% endif %}</span>
+    </span>
+  </a>
+  {% if play and row.count %}{{ start_button(client, row.r, small=True) }}{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro start_button(client, routine=None, small=False, label=None) -%}
+<form class="ui-startform" action="{{ url_for('workout_start', client_id=client.id) }}" method="POST">
+  {{ csrf() }}{% if routine %}<input type="hidden" name="routine_id" value="{{ routine.id }}">{% endif %}
+  {% if small %}
+  <button type="submit" class="ui-playbtn" aria-label="{{ t('Start {name}', name=routine.name) }}">{{ icon("play", 18) }}</button>
+  {% else %}
+  <button type="submit" class="ui-btn ui-btn--primary ui-btn--block">{{ icon("play") }}{{ label or t("Start workout") }}</button>
+  {% endif %}
+</form>
+{%- endmacro %}
+
+{# Top of the library and history: carry on with the running workout, or start an empty one. #}
+{% macro workout_cta(client, active) -%}
+{% if active %}
+<a class="ui-card ui-livecard" href="{{ url_for('workout_page', client_id=client.id, workout_id=active.id) }}" data-ds-nav>
+  <span class="ui-livecard__dot" aria-hidden="true"></span>
   <span class="ui-row__main">
-    <span class="ui-row__title">{{ row.r.name }}</span>
-    <span class="ui-row__sub">{{ t("1 exercise") if row.count == 1 else t("{n} exercises", n=row.count) }}{% if sub %} · {{ sub }}{% endif %}{% if row.r.created_by == "coach" and not viewer_is_admin %} · {{ t("From your coach") }}{% endif %}</span>
+    <span class="ui-row__title">{{ t("Workout in progress") }}</span>
+    <span class="ui-row__sub">{{ active.name }} · <span data-live-since="{{ active.started_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}"></span></span>
   </span>
-  {{ chevron() }}
+  <span class="ui-btn ui-btn--primary ui-btn--sm">{{ t("Resume") }}</span>
 </a>
+{% else %}
+{{ start_button(client, label=t("Start empty workout")) }}
+{% endif %}
+{%- endmacro %}
+
+{# A medal: gold for a new record (silver and bronze are kept for the records lists). #}
+{% macro medal(kind="gold", text="PR", title=None) -%}
+<span class="ui-medal ui-medal--{{ kind }}"{% if title %} title="{{ title }}"{% endif %}>{{ text }}</span>
+{%- endmacro %}
+
+{# The exercise picker used by the routine builder and the live workout: a sheet with search,
+   equipment and muscle filters and multi-select. picker_js() defines trainPicker(opts) inside the
+   page's own script; opts: rows, muscles, eqLabels, icons, text, onDone(ids). #}
+{% macro picker_sheet(equipment_options, muscle_options) -%}
+<div id="pickSheet" class="ui-sheet-backdrop" data-ds-modal>
+  <div class="ui-sheet ui-picker" role="dialog" aria-modal="true" aria-labelledby="pickSheet-title">
+    <div class="ui-sheet__grabber"></div>
+    <div class="ui-sheet__head">
+      <h2 class="ui-sheet__title" id="pickSheet-title">{{ t("Add exercises") }}</h2>
+      <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-close>{{ t("Cancel") }}</button>
+    </div>
+    <div class="ui-search">
+      {{ icon("search") }}
+      <input class="ui-input" type="search" id="pickSearch" placeholder="{{ t('Search exercises') }}" autocomplete="off" enterkeyhint="search" aria-label="{{ t('Search exercises') }}">
+    </div>
+    <div class="ui-fields-2">
+      <select class="ui-select" id="pickEquip" aria-label="{{ t('Equipment') }}">
+        <option value="">{{ t("All equipment") }}</option>
+        {% for key, label in equipment_options %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+      </select>
+      <select class="ui-select" id="pickMuscle" aria-label="{{ t('Muscle') }}">
+        <option value="">{{ t("All muscles") }}</option>
+        {% for key, label in muscle_options %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="ui-rows ui-picker__list" id="pickList"></div>
+    <p class="ui-muted ui-small" id="pickMore" hidden></p>
+    <div class="ui-picker__foot">
+      <button type="button" class="ui-btn ui-btn--primary ui-btn--block" id="pickDone" disabled></button>
+    </div>
+  </div>
+</div>
+{%- endmacro %}
+
+{% macro picker_text() -%}
+{{ {"add_n": t("Add {n}"), "add_one": t("Add 1 exercise"), "pick": t("Pick exercises"),
+    "more": t("Showing {shown} of {n}. Search to narrow it down."), "none": t("No exercises match.")}|tojson }}
+{%- endmacro %}
+
+{% macro picker_js() -%}
+    function trainPicker(opts) {
+      const sheet = document.getElementById("pickSheet");
+      const search = document.getElementById("pickSearch");
+      const equip = document.getElementById("pickEquip");
+      const muscle = document.getElementById("pickMuscle");
+      const list = document.getElementById("pickList");
+      const moreNote = document.getElementById("pickMore");
+      const done = document.getElementById("pickDone");
+      const T = opts.text, LIMIT = 80;
+      let picked = [];
+      function node(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+      function fold(s) { return (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+      function muscles(ids) { return ids.map(function (m) { return opts.muscles[m] || m; }).join(", "); }
+      const hay = {};
+      opts.rows.forEach(function (r) { hay[r[0]] = fold(r[1] + " " + r[2] + " " + (opts.eqLabels[r[2]] || "") + " " + r[4].map(function (m) { return m + " " + (opts.muscles[m] || ""); }).join(" ")); });
+      function draw() {
+        const words = fold(search.value).split(/\s+/).filter(Boolean);
+        const eq = equip.value, m = muscle.value;
+        const found = opts.rows.filter(function (r) {
+          return (!eq || r[2] === eq) && (!m || r[3].indexOf(m) !== -1) && words.every(function (w) { return hay[r[0]].indexOf(w) !== -1; });
+        });
+        list.textContent = "";
+        found.slice(0, LIMIT).forEach(function (r) {
+          const b = node("button", "ui-row ui-pick");
+          b.type = "button";
+          b.setAttribute("aria-pressed", String(picked.indexOf(r[0]) !== -1));
+          const ic = node("span", "ui-section__icon"); ic.innerHTML = opts.icons["eq-" + r[2]] || "";
+          const main = node("span", "ui-row__main");
+          main.append(node("span", "ui-row__title", r[1]), node("span", "ui-row__sub", muscles(r[3]) + " · " + (opts.eqLabels[r[2]] || "")));
+          const check = node("span", "ui-pick__check"); check.innerHTML = opts.icons.check;
+          b.append(ic, main, check);
+          b.addEventListener("click", function () {
+            const at = picked.indexOf(r[0]);
+            if (at === -1) picked.push(r[0]); else picked.splice(at, 1);
+            b.setAttribute("aria-pressed", String(at === -1));
+            count();
+          });
+          list.append(b);
+        });
+        if (!found.length) list.append(node("div", "ui-empty", T.none));
+        moreNote.hidden = found.length <= LIMIT;
+        moreNote.textContent = T.more.replace("{shown}", LIMIT).replace("{n}", found.length);
+      }
+      function count() {
+        done.disabled = picked.length === 0;
+        done.textContent = picked.length === 0 ? T.pick : (picked.length === 1 ? T.add_one : T.add_n.replace("{n}", picked.length));
+      }
+      let typing = 0;
+      search.addEventListener("input", function () { clearTimeout(typing); typing = setTimeout(draw, 120); });
+      equip.addEventListener("change", draw);
+      muscle.addEventListener("change", draw);
+      done.addEventListener("click", function () {
+        const ids = picked.slice();
+        picked = [];
+        sheet.classList.remove("is-open");
+        opts.onDone(ids);
+      });
+      return {
+        open: function () { picked = []; count(); draw(); sheet.classList.add("is-open"); },
+      };
+    }
 {%- endmacro %}

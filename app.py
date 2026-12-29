@@ -7606,6 +7606,7 @@ def ping():
 
 # Programs, routines and workouts: its routes and models register on import.
 import training  # noqa: E402
+import workouts  # noqa: E402
 
 # =========================
 # Start
