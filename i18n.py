@@ -1181,9 +1181,9 @@ MK = {
     "Edit amount or meal": "Уреди количина или оброк",
     "Edit ingredients": "Уреди состојки",
     "Remove from diary": "Отстрани од дневникот",
-    "Hold an exercise and drag it to reorder. Swipe it left to replace or remove it.": "Задржи на вежба и повлечи за да го смениш редоследот. Повлечи ја лево за да ја замениш или отстраниш.",
-    "Hold an exercise and drag it to reorder. Swipe it left for more.": "Задржи на вежба и повлечи за да го смениш редоследот. Повлечи ја лево за повеќе.",
     "Options": "Опции",
+    "Tap an exercise to show its sets. Hold and drag to reorder; swipe left to replace or remove it.": "Допри вежба за да ги видиш сериите. Задржи и повлечи за редослед; повлечи лево за да ја замениш или отстраниш.",
+    "Open {name}": "Отвори {name}",
 }
 
 from i18n_pt import PT  # noqa: E402  (kept in its own file; it is long)

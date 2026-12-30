@@ -580,10 +580,16 @@ window.dsSortable = function (list, opts) {
    ========================================================================== */
 (function () {
   let openRow = null;
+  // The actions are hidden unless a row is being swiped or is open (their colour would show
+  // at its rounded corners otherwise).
+  function settle(row) {
+    setTimeout(function () { if (!row.classList.contains("is-swiped")) row.parentElement.classList.remove("is-moving"); }, 240);
+  }
   function closeOpen() {
     if (!openRow) return;
     openRow.style.transform = "";
     openRow.classList.remove("is-swiped");
+    settle(openRow);
     openRow = null;
   }
   document.addEventListener("pointerdown", function (e) {
@@ -622,6 +628,7 @@ window.dsSortable = function (list, opts) {
         if (!horiz) { tracking = false; return; }
         try { row.setPointerCapture(e.pointerId); } catch (err) {}
         row.style.transition = "none";
+        wrap.classList.add("is-moving");
         if (openRow && openRow !== row) closeOpen();
       }
       x = Math.min(0, Math.max(-width() - 24, base + dx));
@@ -645,11 +652,13 @@ window.dsSortable = function (list, opts) {
         row.style.transform = "";
         row.classList.remove("is-swiped");
         if (openRow === row) openRow = null;
+        settle(row);
       }
     }
     row.addEventListener("pointerup", end);
     row.addEventListener("pointercancel", function () { if (horiz) end(); else tracking = false; });
-    row.addEventListener("click", function (e) { if (swallow) { swallow = false; e.preventDefault(); e.stopPropagation(); } }, true);
+    // Registered before the page's own click handlers on the row, so it can stop them too.
+    row.addEventListener("click", function (e) { if (swallow) { swallow = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
     return wrap;
   };
 })();

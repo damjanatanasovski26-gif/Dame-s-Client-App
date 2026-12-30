@@ -1172,7 +1172,7 @@ PT = {
     "Edit amount or meal": "Editar quantidade ou refeição",
     "Edit ingredients": "Editar ingredientes",
     "Remove from diary": "Remover do diário",
-    "Hold an exercise and drag it to reorder. Swipe it left to replace or remove it.": "Segure um exercício e arraste para reordenar. Deslize para a esquerda para trocar ou remover.",
-    "Hold an exercise and drag it to reorder. Swipe it left for more.": "Segure um exercício e arraste para reordenar. Deslize para a esquerda para mais opções.",
     "Options": "Opções",
+    "Tap an exercise to show its sets. Hold and drag to reorder; swipe left to replace or remove it.": "Toque em um exercício para ver as séries. Segure e arraste para reordenar; deslize para a esquerda para trocar ou remover.",
+    "Open {name}": "Abrir {name}",
 }

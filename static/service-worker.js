@@ -1,4 +1,4 @@
-const CACHE_NAME = "trainer-app-v60";
+const CACHE_NAME = "trainer-app-v61";
 // 3D exercise files (TalkToFit): kept across app updates, since they never change under one
 // address. A new data version gets a new address (EXERCISE_S3_PREFIX) and a new cache name.
 const EXERCISE_CACHE = "exercise-data-v1";
