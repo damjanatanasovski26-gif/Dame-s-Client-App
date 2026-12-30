@@ -1268,8 +1268,7 @@ body.ui.ui-page--stickytop .ui-wstats { position: static; box-shadow: none; }
 
 /* ---------- Dishes (Nutrition) ---------- */
 .ui-sheet-backdrop.is-over { z-index: 1001; }  /* the food picker over the dish it adds to */
-.ui-dishentry { width: 100%; padding: 12px 14px; font: inherit; color: inherit; text-align: left; cursor: pointer; flex: none; }
-.ui-dishentry .ui-row__main { min-width: 0; }
+.ui-btnrow--grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ui-dishmark { flex: none; width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; background: var(--khaki-tint); color: var(--olive); }
 .ui-dishmark svg { width: 16px; height: 16px; }
 .ui-dish__head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 4px; }

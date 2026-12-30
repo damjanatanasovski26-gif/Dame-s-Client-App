@@ -1167,6 +1167,7 @@ MK = {
     "Remove {name}": "Отстрани {name}",
     "Save dish": "Зачувај јадење",
     "Saved dishes show up under Dishes, ready to log in one tap.": "Зачуваните јадења се под Јадења, спремни за внес со еден допир.",
+    "Search foods and dishes": "Пребарај намирници и јадења",
     "Search dishes": "Пребарај јадења",
     "Several foods, each with its own amount, logged as one": "Повеќе намирници, секоја со своја количина, внесени како едно",
     "e.g. Chicken rice bowl": "пр. Пилешко со ориз",

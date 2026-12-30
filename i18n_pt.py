@@ -1158,6 +1158,7 @@ PT = {
     "Remove {name}": "Remover {name}",
     "Save dish": "Salvar prato",
     "Saved dishes show up under Dishes, ready to log in one tap.": "Os pratos salvos aparecem em Pratos, prontos para registrar com um toque.",
+    "Search foods and dishes": "Buscar alimentos e pratos",
     "Search dishes": "Pesquisar pratos",
     "Several foods, each with its own amount, logged as one": "Vários alimentos, cada um com sua quantidade, registrados como um só",
     "e.g. Chicken rice bowl": "ex.: Bowl de frango com arroz",

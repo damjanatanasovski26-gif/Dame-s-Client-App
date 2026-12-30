@@ -202,22 +202,15 @@
       <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-close>{{ t("Close") }}</button>
     </div>
     {{ button(t("Scan barcode"), size="sm", block=True, icon_name="barcode", attrs='data-barcode-open') }}
-    <div class="ui-btnrow">
+    <div class="ui-btnrow ui-btnrow--grid">
       {{ button(t("Scan label"), variant="secondary", size="sm", icon_name="camera", attrs='data-scan="camera"' ~ (' disabled' if not label_scan_enabled else '')) }}
       {{ button(t("Upload photo"), variant="secondary", size="sm", icon_name="upload", attrs='data-scan="upload"' ~ (' disabled' if not label_scan_enabled else '')) }}
       {{ button(t("Custom food"), variant="secondary", size="sm", icon_name="edit", attrs='data-manual-food') }}
+      {{ button(t("Dishes"), variant="secondary", size="sm", icon_name="dish", attrs='data-dish-open') }}
     </div>
-    <button type="button" class="ui-card ui-row ui-dishentry" data-dish-open>
-      <span class="ui-section__icon">{{ icon("dish") }}</span>
-      <span class="ui-row__main">
-        <span class="ui-row__title">{{ t("Dishes") }}</span>
-        <span class="ui-row__sub" id="dishEntrySub">{{ t("Several foods, each with its own amount, logged as one") }}</span>
-      </span>
-      <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-    </button>
     <div class="ui-search">
       {{ icon("search") }}
-      <input id="foodSearch" class="ui-input" type="search" placeholder="{{ t('Search foods') }}" autocomplete="off" aria-label="{{ t('Search foods') }}">
+      <input id="foodSearch" class="ui-input" type="search" placeholder="{{ t('Search foods and dishes') }}" autocomplete="off" aria-label="{{ t('Search foods and dishes') }}" data-food-ph="{{ t('Search foods') }}" data-all-ph="{{ t('Search foods and dishes') }}">
     </div>
     <div class="ui-tabs" role="tablist">
       <a href="#" class="is-active" data-food-tab="all" role="tab">{{ t("All") }}</a>
@@ -1065,15 +1058,20 @@
     const list = document.getElementById("foodList");
     const rows = Array.from(list.querySelectorAll("[data-food]"));
     const empty = document.getElementById("foodEmpty");
+    let dishPickRows = [];  // saved dishes as picker rows; built by setDishes() below
 
     function filter() {
       const q = (search.value || "").trim().toLowerCase();
+      const forIngredient = document.getElementById("foodPickSheet").classList.contains("is-over");
+      // Every word, in any order: "rice brown" finds "Rice, Brown, Dry".
+      const words = q.split(/[\s,]+/).filter(Boolean);
+      const matches = function (text) { return words.every(function (w) { return text.indexOf(w) !== -1; }); };
       const visible = rows.filter(function (row) {
         let ok = true;
         if (activeTab === "recent") ok = Boolean(row.dataset.recent);
         else if (activeTab === "frequent") ok = Number(row.dataset.frequency) > 0;
         else if (activeTab === "custom") ok = row.dataset.custom === "1";
-        ok = ok && (!q || row.dataset.search.indexOf(q) !== -1);
+        ok = ok && matches(row.dataset.search);
         row.hidden = !ok;
         return ok;
       });
@@ -1082,7 +1080,12 @@
         if (activeTab === "frequent") return Number(b.dataset.frequency) - Number(a.dataset.frequency);
         return a.dataset.name.localeCompare(b.dataset.name);
       }).forEach(function (row) { list.appendChild(row); });
-      empty.hidden = visible.length > 0;
+      dishPickRows.forEach(function (row) { row.remove(); });
+      const dishesShown = forIngredient || (activeTab !== "all" && activeTab !== "custom") ? [] : dishPickRows.filter(function (row) {
+        return matches(row.dataset.search);
+      });
+      list.prepend.apply(list, dishesShown);
+      empty.hidden = visible.length + dishesShown.length > 0;
       document.getElementById("foodEmptyText").textContent = q ? T.empty.all : (T.empty[activeTab] || T.empty.all);
     }
     search.addEventListener("input", filter);
@@ -1535,7 +1538,7 @@
       "empty": t("No dishes yet. Make one from the foods you eat together."),
       "empty_search": t("No dish matches your search."),
       "pick_title": t("Add ingredient"), "add_food": t("Add food"),
-      "entry_1": t("1 saved"), "entry_n": t("{n} saved"), "entry_none": t("Several foods, each with its own amount, logged as one"),
+      "dish": t("Dish"),
     }|tojson }};
     let dishLib = JSON.parse(document.getElementById("nutriDishes").textContent || "[]");
     const dishItemsBox = document.getElementById("dishItems");
@@ -1751,7 +1754,9 @@
     function pickerMode(forDish) {
       dishPicking = forDish;
       pickSheet.classList.toggle("is-over", forDish);
-      pickSheet.querySelectorAll("[data-barcode-open], .ui-btnrow, [data-dish-open]").forEach(function (el) { el.hidden = forDish; });
+      pickSheet.querySelectorAll("[data-barcode-open], .ui-btnrow").forEach(function (el) { el.hidden = forDish; });
+      search.placeholder = forDish ? search.dataset.foodPh : search.dataset.allPh;
+      search.setAttribute("aria-label", search.placeholder);
       document.getElementById("foodPickTitle").textContent = forDish ? DT.pick_title : DT.add_food;
       if (forDish) document.getElementById("foodPickMeal").textContent = dishName.value.trim() || (dish && dish.name) || "";
     }
@@ -1770,9 +1775,27 @@
     });
 
     // The saved list.
-    function setDishes(list) {
-      dishLib = list || [];
-      document.getElementById("dishEntrySub").textContent = dishLib.length === 1 ? DT.entry_1 : dishLib.length ? DT.entry_n.replace("{n}", dishLib.length) : DT.entry_none;
+    function setDishes(saved) {
+      dishLib = saved || [];
+      // The same dishes as rows of the food picker, so searching foods finds them too.
+      dishPickRows.forEach(function (row) { row.remove(); });
+      dishPickRows = dishLib.map(function (d) {
+        const row = node("div", "ui-row");
+        row.dataset.search = d.name.toLowerCase();
+        const pick = node("button", "ui-foodpick");
+        pick.type = "button";
+        const mark = node("span", "ui-dishmark");
+        mark.setAttribute("aria-hidden", "true");
+        mark.innerHTML = document.getElementById("dishIconTpl").innerHTML;
+        const main = node("span", "ui-row__main");
+        main.append(node("span", "ui-row__title", d.name),
+                    node("span", "ui-row__sub", DT.dish + " · " + countText(d.items.length) + " · " + fmtInt(d.calories) + " kcal"));
+        pick.append(mark, main);
+        pick.addEventListener("click", function () { close("foodPickSheet"); openDish("log", d); });
+        row.appendChild(pick);
+        return row;
+      });
+      if (pickSheet.classList.contains("is-open")) filter();
     }
     function drawDishList() {
       const box = document.getElementById("dishList");
