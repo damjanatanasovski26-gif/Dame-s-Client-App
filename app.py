@@ -910,6 +910,12 @@ class FoodLogEntry(db.Model):
     fat = db.Column(db.Float, nullable=False, default=0)
     note = db.Column(db.String(200))
     created_at = db.Column(db.DateTime, default=utc_now, nullable=False)
+    # A dish is logged as one entry per ingredient sharing dish_group (and dish_name), so day
+    # totals, reports and exports still just add up foods. dish_id: the saved dish it came
+    # from, if any (not a foreign key: deleting the dish keeps the diary).
+    dish_group = db.Column(db.String(32), nullable=True, index=True)
+    dish_name = db.Column(db.String(120), nullable=True)
+    dish_id = db.Column(db.Integer, nullable=True)
 
     @property
     def unit_kind(self):
@@ -2899,6 +2905,29 @@ def nutrition_targets(client):
     return {"calories": kcal, "protein": p, "carbs": c, "fat": f, "weight": weight, "custom": False}
 
 
+def diary_rows(logs: list[FoodLogEntry]):
+    """A meal's entries as the diary shows them, in the order given: a food is {"dish": None,
+    "log": entry}; a logged dish is one row, {"dish": {group, name, dish_id, logs (its ingredients,
+    in the order added), calories, protein, carbs, fat, grams}}, where its first entry falls."""
+    rows, groups = [], {}
+    for log in logs:
+        if not log.dish_group:
+            rows.append({"dish": None, "log": log})
+            continue
+        group = groups.get(log.dish_group)
+        if group is None:
+            group = groups[log.dish_group] = {"group": log.dish_group, "name": log.dish_name or t("Dish"),
+                                              "dish_id": log.dish_id, "logs": []}
+            rows.append({"dish": group, "log": None})
+        group["logs"].append(log)
+    for group in groups.values():
+        group["logs"].sort(key=lambda log: log.id)
+        for key in ("calories", "protein", "carbs", "fat"):
+            group[key] = round(sum(getattr(log, key) or 0 for log in group["logs"]), 1)
+        group["grams"] = round(sum(log.quantity_grams or 0 for log in group["logs"]), 1)
+    return rows
+
+
 def build_nutrition_summary(logs: list[FoodLogEntry], calorie_target):
     """calorie_target: nutrition_targets(client), or a calorie number (macros split 35/40/25)."""
     totals = {
@@ -2916,6 +2945,7 @@ def build_nutrition_summary(logs: list[FoodLogEntry], calorie_target):
             "key": meal_type,
             "label": meal_type_label(meal_type),
             "items": meal_logs,
+            "rows": diary_rows(meal_logs),
             "calories": round(sum(log.calories for log in meal_logs), 1),
         })
 
@@ -3453,13 +3483,30 @@ def serialize_food_log(log: FoodLogEntry):
     }
 
 
+def serialize_dish_row(dish: dict):
+    """A logged dish for the diary page: totals plus each ingredient as serialize_food_log gives it."""
+    n = len(dish["logs"])
+    return {
+        "dish": {"group": dish["group"], "dish_id": dish["dish_id"]},
+        "food_name": dish["name"],
+        "quantity_label": t("1 ingredient") if n == 1 else t("{n} ingredients", n=n),
+        "calories": dish["calories"],
+        "protein": dish["protein"],
+        "carbs": dish["carbs"],
+        "fat": dish["fat"],
+        "grams": dish["grams"],
+        "ingredients": [serialize_food_log(log) for log in dish["logs"]],
+    }
+
+
 def serialize_meal_sections(meal_sections: list[dict]):
     return [
         {
             "key": meal["key"],
             "label": meal["label"],
             "calories": meal["calories"],
-            "items": [serialize_food_log(item) for item in meal["items"]],
+            "items": [serialize_dish_row(row["dish"]) if row["dish"] else serialize_food_log(row["log"])
+                      for row in meal["rows"]],
         }
         for meal in meal_sections
     ]
@@ -5274,6 +5321,7 @@ def delete_client_data(client: Client):
     ).delete(synchronize_session=False)
     FoodLogEntry.query.filter_by(client_id=cid).delete(synchronize_session=False)
     FoodUnitSize.query.filter_by(client_id=cid).delete(synchronize_session=False)
+    dishes.delete_client_dishes(cid)
     # Foods are shared: the ones they added stay for everyone else, without an owner.
     if own_food_ids:
         FoodItem.query.filter(FoodItem.id.in_(own_food_ids)).update({FoodItem.client_id: None}, synchronize_session=False)
@@ -6161,6 +6209,32 @@ def scan_food_label_ajax(client_id):
     })
 
 
+def set_log_amount(client_id: int, log_entry: FoodLogEntry, amount: float, unit: str):
+    """Change a diary entry to amount x unit. Returns an error message, or None."""
+    old_amount = log_entry.entered_amount
+    if unit == log_entry.unit_kind and old_amount:
+        # Same unit: scale what was logged, so a food edited in the library since then
+        # doesn't quietly change this entry's numbers.
+        ratio = amount / old_amount
+        for key in ("calories", "protein", "carbs", "fat"):
+            setattr(log_entry, key, round((getattr(log_entry, key) or 0) * ratio, 1))
+        if log_entry.quantity_grams is not None:
+            log_entry.quantity_grams = round(log_entry.quantity_grams * ratio, 1)
+    else:
+        food = log_entry.food
+        size = food_unit_sizes(client_id, [food.id]).get(food.id, {}).get(unit) if food else None
+        portion = food.portion(amount, unit, size) if food else None
+        if not portion:
+            return t("This food can't be measured that way. Choose one of its units.")
+        factor, grams = portion
+        for key, column in (("calories", "calories_per_100g"), ("protein", "protein_per_100g"), ("carbs", "carbs_per_100g"), ("fat", "fat_per_100g")):
+            setattr(log_entry, key, round(getattr(food, column) * factor, 1))
+        log_entry.quantity_grams = round(grams, 1) if grams is not None else None
+        log_entry.unit = food.stored_unit(unit)
+    log_entry.amount = round(amount, 2)
+    return None
+
+
 @app.route("/client/<int:client_id>/nutrition/logs/<int:log_id>/edit", methods=["POST"])
 @login_required
 def edit_food_log_entry(client_id, log_id):
@@ -6176,28 +6250,9 @@ def edit_food_log_entry(client_id, log_id):
     amount, err = parse_positive_float(request.form.get("amount"), "Quantity in grams" if unit == "g" else "Amount")
     if err:
         return jsonify({"success": False, "error": err}), 400
-
-    old_amount = log_entry.entered_amount
-    if unit == log_entry.unit_kind and old_amount:
-        # Same unit: scale what was logged, so a food edited in the library since then
-        # doesn't quietly change this entry's numbers.
-        ratio = amount / old_amount
-        for key in ("calories", "protein", "carbs", "fat"):
-            setattr(log_entry, key, round((getattr(log_entry, key) or 0) * ratio, 1))
-        if log_entry.quantity_grams is not None:
-            log_entry.quantity_grams = round(log_entry.quantity_grams * ratio, 1)
-    else:
-        food = log_entry.food
-        size = food_unit_sizes(client.id, [food.id]).get(food.id, {}).get(unit) if food else None
-        portion = food.portion(amount, unit, size) if food else None
-        if not portion:
-            return jsonify({"success": False, "error": t("This food can't be measured that way. Choose one of its units.")}), 400
-        factor, grams = portion
-        for key, column in (("calories", "calories_per_100g"), ("protein", "protein_per_100g"), ("carbs", "carbs_per_100g"), ("fat", "fat_per_100g")):
-            setattr(log_entry, key, round(getattr(food, column) * factor, 1))
-        log_entry.quantity_grams = round(grams, 1) if grams is not None else None
-        log_entry.unit = food.stored_unit(unit)
-    log_entry.amount = round(amount, 2)
+    err = set_log_amount(client.id, log_entry, amount, unit)
+    if err:
+        return jsonify({"success": False, "error": err}), 400
     if request.form.get("meal_type"):
         log_entry.meal_type = normalize_meal_type(request.form.get("meal_type"))
     db.session.commit()
@@ -7630,6 +7685,7 @@ import training  # noqa: E402
 import workouts  # noqa: E402
 import train_stats  # noqa: E402
 import workout_import  # noqa: E402
+import dishes  # noqa: E402
 
 # =========================
 # Start

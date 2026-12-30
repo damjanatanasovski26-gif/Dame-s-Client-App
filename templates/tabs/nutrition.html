@@ -103,7 +103,22 @@
         </div>
         <div class="ui-meal__items" data-meal-items>
           {% if sec %}
-            {% for item in sec["items"] %}
+            {% for row in sec["rows"] %}
+              {% if row.dish %}
+              {% set d = row.dish %}
+              <div class="ui-row">
+                <button type="button" class="ui-logitem" data-dish-log="{{ d.group }}" aria-label="{{ t('Details') }}: {{ d.name }}">
+                  <span class="ui-dishmark" aria-hidden="true">{{ icon("dish", 16) }}</span>
+                  <span class="ui-row__main"><span class="ui-row__title">{{ d.name }}</span><span class="ui-row__sub">{{ t("1 ingredient") if d.logs|length == 1 else t("{n} ingredients", n=d.logs|length) }}</span></span>
+                  <span class="num" style="font-size:16px">{{ d.calories|round|int }} kcal</span>
+                </button>
+                <form action="{{ url_for('delete_logged_dish', client_id=client.id, group=d.group) }}" method="POST" data-ds-confirm="{{ t('Remove this dish from the diary?') }}">
+                  {{ csrf() }}
+                  <button type="submit" class="ui-meal__del" aria-label="{{ t('Delete') }}">{{ icon("close", 16) }}</button>
+                </form>
+              </div>
+              {% else %}
+              {% set item = row.log %}
               <div class="ui-row">
                 <button type="button" class="ui-logitem" data-log-detail
                   data-meal="{{ meal_key }}" data-name="{{ item.display_name }}" data-grams="{{ item.quantity_grams or '' }}" data-qty="{{ item.quantity_label }}"
@@ -122,6 +137,7 @@
                   <button type="submit" class="ui-meal__del" aria-label="{{ t('Delete') }}">{{ icon("close", 16) }}</button>
                 </form>
               </div>
+              {% endif %}
             {% endfor %}
           {% endif %}
         </div>
@@ -191,6 +207,14 @@
       {{ button(t("Upload photo"), variant="secondary", size="sm", icon_name="upload", attrs='data-scan="upload"' ~ (' disabled' if not label_scan_enabled else '')) }}
       {{ button(t("Custom food"), variant="secondary", size="sm", icon_name="edit", attrs='data-manual-food') }}
     </div>
+    <button type="button" class="ui-card ui-row ui-dishentry" data-dish-open>
+      <span class="ui-section__icon">{{ icon("dish") }}</span>
+      <span class="ui-row__main">
+        <span class="ui-row__title">{{ t("Dishes") }}</span>
+        <span class="ui-row__sub" id="dishEntrySub">{{ t("Several foods, each with its own amount, logged as one") }}</span>
+      </span>
+      <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+    </button>
     <div class="ui-search">
       {{ icon("search") }}
       <input id="foodSearch" class="ui-input" type="search" placeholder="{{ t('Search foods') }}" autocomplete="off" aria-label="{{ t('Search foods') }}">
@@ -233,6 +257,75 @@
     </div>
   </div>
 </div>
+
+{# ---------- Dishes: the saved list, and one dish (new, edit, log, or logged) ---------- #}
+<div id="dishListSheet" class="ui-sheet-backdrop" data-ds-modal>
+  <div class="ui-sheet ui-sheet--tall" role="dialog" aria-modal="true" aria-labelledby="dishListTitle">
+    <div class="ui-sheet__grabber"></div>
+    <div class="ui-sheet__head">
+      <div>
+        <h2 class="ui-sheet__title" id="dishListTitle">{{ t("Dishes") }}</h2>
+        <span class="ui-row__sub" id="dishListMeal"></span>
+      </div>
+      <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-close>{{ t("Close") }}</button>
+    </div>
+    {{ button(t("New dish"), size="sm", block=True, icon_name="plus", attrs='data-dish-new') }}
+    <div class="ui-search">
+      {{ icon("search") }}
+      <input id="dishSearch" class="ui-input" type="search" placeholder="{{ t('Search dishes') }}" autocomplete="off" aria-label="{{ t('Search dishes') }}">
+    </div>
+    <div class="ui-rows ui-foodlist" id="dishList"></div>
+    <div class="ui-empty" id="dishListEmpty" hidden>{{ icon("food") }}<span id="dishListEmptyText"></span></div>
+  </div>
+</div>
+
+<div id="dishSheet" class="ui-sheet-backdrop" data-ds-modal>
+  <div class="ui-sheet ui-sheet--tall ui-dish" role="dialog" aria-modal="true" aria-labelledby="dishTitle">
+    <div class="ui-sheet__grabber"></div>
+    <div class="ui-sheet__head">
+      <h2 class="ui-sheet__title" id="dishTitle"></h2>
+      <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" data-ds-modal-close>{{ t("Close") }}</button>
+    </div>
+    <div class="ui-field" id="dishNameField">
+      <label class="ui-field__label" for="dishName">{{ t("Dish name") }}</label>
+      <input id="dishName" class="ui-input" maxlength="120" placeholder="{{ t('e.g. Chicken rice bowl') }}" autocomplete="off">
+    </div>
+    <div class="ui-macro-preview">
+      <div><b class="num" id="dishKcal">0</b><span>kcal</span></div>
+      <div><b class="num" id="dishP">0</b><span>{{ t("Protein") }} (g)</span></div>
+      <div><b class="num" id="dishC">0</b><span>{{ t("Carbs") }} (g)</span></div>
+      <div><b class="num" id="dishF">0</b><span>{{ t("Fat") }} (g)</span></div>
+    </div>
+    <div class="ui-macro-split" id="dishSplit" aria-hidden="true" hidden><i class="ui-bar--protein"></i><i class="ui-bar--carbs"></i><i class="ui-bar--fat"></i></div>
+    <span class="ui-row__sub" id="dishSplitText"></span>
+    <div class="ui-dish__head">
+      <span class="ui-row__title">{{ t("Ingredients") }}</span>
+      <span class="ui-row__sub" id="dishCount"></span>
+    </div>
+    <div class="ui-dish__list" id="dishItems"></div>
+    <p class="ui-muted ui-small" id="dishItemsEmpty">{{ t("Add the foods that go into it, each with its own amount.") }}</p>
+    <button type="button" class="ui-btn ui-btn--secondary ui-btn--block" id="dishAddItem">{{ icon("plus") }}{{ t("Add ingredient") }}</button>
+    <div class="ui-field" id="dishMealField">
+      <label class="ui-field__label" for="dishMeal">{{ t("Meal") }}</label>
+      <select id="dishMeal" class="ui-select">
+        {% for key, label in meal_keys %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <p class="ui-field__hint" id="dishHint"></p>
+    <div class="ui-toast ui-toast--bad" id="dishError" role="alert" hidden>{{ icon("alert", 18) }}<span></span></div>
+    <div class="ui-btnrow">
+      <button type="button" class="ui-btn ui-btn--secondary" id="dishSave">{{ t("Save dish") }}</button>
+      <button type="button" class="ui-btn ui-btn--primary" id="dishLog"></button>
+      <button type="button" class="ui-btn ui-btn--primary" id="dishUpdate">{{ t("Save changes") }}</button>
+    </div>
+    <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" id="dishEditSaved">{{ icon("edit") }}{{ t("Edit the saved dish") }}</button>
+    <button type="button" class="ui-btn ui-btn--quiet ui-btn--sm ui-dish__delete" id="dishDelete">{{ icon("trash") }}{{ t("Delete dish") }}</button>
+  </div>
+</div>
+<template id="dishIconTpl">{{ icon("dish", 16) }}</template>
+<template id="dishEditIconTpl">{{ icon("edit", 16) }}</template>
+<script type="application/json" id="nutriDishes">{{ dish_library(client.id)|tojson }}</script>
+<script type="application/json" id="nutriDishLogs">{{ dish_rows_payload(ns.meal_sections)|tojson }}</script>
 
 {# ---------- Add food: amount ---------- #}
 {% call sheet("foodAmountSheet", t("How much?")) %}
@@ -461,6 +554,7 @@
     const T = {{ {
       "meals": {"breakfast": t("Breakfast"), "lunch": t("Lunch"), "dinner": t("Dinner"), "snack": t("Snack")},
       "remove": t("Remove this food from the diary?"),
+      "remove_dish": t("Remove this dish from the diary?"),
       "delete": t("Delete"),
       "of": t("of {n}"),
       "protein": t("Protein"), "carbs": t("Carbs"), "fat": t("Fat"),
@@ -505,6 +599,7 @@
     }|tojson }};
     const csrfToken = {{ csrf_token()|tojson }};
     const deleteUrl = {{ url_for('delete_food_log_entry', client_id=client.id, log_id=999999999)|tojson }};
+    const dishDeleteLogUrl = {{ url_for('delete_logged_dish', client_id=client.id, group='GROUP')|tojson }};
     const summaryUrl = {{ url_for('nutrition_day_summary_ajax', client_id=client.id)|tojson }};
     const logAjaxUrl = {{ url_for('add_food_log_entry_ajax', client_id=client.id)|tojson }};
     const editFoodUrl = {{ url_for('edit_food_item', client_id=client.id, food_id=999999999)|tojson }};
@@ -596,6 +691,7 @@
         (meal ? meal.items : []).forEach(function (item) {
           const row = document.createElement("div");
           row.className = "ui-row";
+          if (item.dish) { list.appendChild(dishRow(row, item)); return; }
           const detail = document.createElement("button");
           detail.type = "button"; detail.className = "ui-logitem";
           detail.setAttribute("data-log-detail", "");
@@ -628,6 +724,33 @@
           list.appendChild(row);
         });
       });
+    }
+
+    // A logged dish in the diary: one row; its ingredients are kept for the dish sheet.
+    const dishLogs = JSON.parse(document.getElementById("nutriDishLogs").textContent || "{}");
+    function dishRow(row, item) {
+      dishLogs[item.dish.group] = item;
+      const detail = document.createElement("button");
+      detail.type = "button"; detail.className = "ui-logitem";
+      detail.dataset.dishLog = item.dish.group;
+      detail.setAttribute("aria-label", T.details + ": " + item.food_name);
+      const mark = document.createElement("span"); mark.className = "ui-dishmark"; mark.setAttribute("aria-hidden", "true");
+      mark.innerHTML = document.getElementById("dishIconTpl").innerHTML;
+      const main = document.createElement("span"); main.className = "ui-row__main";
+      const name = document.createElement("span"); name.className = "ui-row__title"; name.textContent = item.food_name;
+      const sub = document.createElement("span"); sub.className = "ui-row__sub"; sub.textContent = item.quantity_label;
+      main.append(name, sub);
+      const kcal = document.createElement("span"); kcal.className = "num"; kcal.style.fontSize = "16px"; kcal.textContent = fmtInt(item.calories) + " kcal";
+      detail.append(mark, main, kcal);
+      const form = document.createElement("form");
+      form.method = "POST"; form.action = dishDeleteLogUrl.replace("GROUP", item.dish.group);
+      form.setAttribute("data-ds-confirm", T.remove_dish);
+      const tok = document.createElement("input"); tok.type = "hidden"; tok.name = "csrf_token"; tok.value = csrfToken;
+      const btn = document.createElement("button"); btn.type = "submit"; btn.className = "ui-meal__del"; btn.setAttribute("aria-label", T.delete);
+      btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+      form.append(tok, btn);
+      row.append(detail, form);
+      return row;
     }
 
     function setDate(iso, label) {
@@ -975,6 +1098,7 @@
     root.querySelectorAll("[data-add-food]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         activeMeal = btn.dataset.addFood;
+        pickerMode(false);
         document.getElementById("foodPickMeal").textContent = T.meals[activeMeal];
         search.value = "";
         filter();
@@ -1131,8 +1255,9 @@
         open("foodEditSheet");
       });
       row.querySelector("[data-food-pick]").addEventListener("click", function () {
-        selectFood(foodFromData(row.dataset));
         close("foodPickSheet");
+        if (dishPicking) { addDishItem(foodFromData(row.dataset)); return; }
+        selectFood(foodFromData(row.dataset));
       });
     });
     function selectFood(food) {
@@ -1388,6 +1513,305 @@
       if ([8, 12, 13, 14].indexOf(code.length) === -1) { scanStatus.textContent = T.scan_bad_code; manualInput.focus(); return; }
       lookupBarcode(code);
     });
+
+    // ----- Dishes: several foods, each with its own amount, logged as one -----
+    const dishUrls = {
+      save: {{ url_for('save_dish', client_id=client.id)|tojson }},
+      del: {{ url_for('delete_dish', client_id=client.id, dish_id=999999999)|tojson }},
+      log: {{ url_for('log_dish', client_id=client.id)|tojson }},
+      edit: {{ url_for('edit_logged_dish', client_id=client.id, group='GROUP')|tojson }},
+    };
+    const DT = {{ {
+      "new_title": t("New dish"), "edit_title": t("Edit dish"),
+      "add_to_diary": t("Add to diary"), "save_and_log": t("Save and log"),
+      "hint_log": t("Change any amount for this time only. The saved dish stays as it is."),
+      "hint_logged": t("Changes apply to this diary entry only."),
+      "hint_new": t("Saved dishes show up under Dishes, ready to log in one tap."),
+      "need_name": t("Give the dish a name."), "need_items": t("Add at least one ingredient."),
+      "need_amount": t("Enter an amount for {name}."),
+      "count_one": t("1 ingredient"), "count_n": t("{n} ingredients"),
+      "remove_item": t("Remove {name}"), "amount_of": t("Amount of {name}"), "unit": t("Unit"),
+      "delete_q": t("Delete {name} from your dishes? Where you logged it stays in the diary."),
+      "empty": t("No dishes yet. Make one from the foods you eat together."),
+      "empty_search": t("No dish matches your search."),
+      "pick_title": t("Add ingredient"), "add_food": t("Add food"),
+      "entry_1": t("1 saved"), "entry_n": t("{n} saved"), "entry_none": t("Several foods, each with its own amount, logged as one"),
+    }|tojson }};
+    let dishLib = JSON.parse(document.getElementById("nutriDishes").textContent || "[]");
+    const dishItemsBox = document.getElementById("dishItems");
+    const dishName = document.getElementById("dishName");
+    const dishMeal = document.getElementById("dishMeal");
+    const dishError = document.getElementById("dishError");
+    const dishSearch = document.getElementById("dishSearch");
+    const pickSheet = document.getElementById("foodPickSheet");
+    const xIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+    let dish = null;
+    const r2 = function (n) { return Math.round((Number(n) || 0) * 100) / 100; };
+    function node(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+    function countText(n) { return n === 1 ? DT.count_one : DT.count_n.replace("{n}", n); }
+
+    function payloadFood(p) {
+      return foodFromData({
+        id: p.id, name: p.name, kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat, basis: p.basis,
+        hasServing: Boolean(p.has_serving), servingLabel: p.has_serving ? (p.serving_label || "") : "",
+        servingKey: p.serving_key || "", servingGrams: p.serving_grams || 0,
+      });
+    }
+    // An ingredient already in the diary keeps its logged numbers while its unit stays the same
+    // (as the server does); otherwise it's worked out from the food.
+    function itemValues(it) {
+      const o = it.orig;
+      if (o && it.unit === o.unitKind && o.amount) {
+        const ratio = it.amount / o.amount;
+        return [o.kcal * ratio, o.p * ratio, o.c * ratio, o.f * ratio].map(r1);
+      }
+      const m = multiplier(it.food, it.amount, it.unit);
+      // Rounded per ingredient, as the diary stores them, so the dish adds up to the day's totals.
+      return [it.food.kcal * m, it.food.p * m, it.food.c * m, it.food.f * m].map(r1);
+    }
+    function showDishTotals() {
+      const sum = [0, 0, 0, 0];
+      const cells = dishItemsBox.querySelectorAll("[data-dish-kcal]");
+      dish.items.forEach(function (it, i) {
+        const v = itemValues(it);
+        v.forEach(function (x, k) { sum[k] += x; });
+        if (cells[i]) cells[i].textContent = fmtInt(v[0]) + " kcal";
+      });
+      document.getElementById("dishKcal").textContent = fmtInt(sum[0]);
+      document.getElementById("dishP").textContent = r1(sum[1]);
+      document.getElementById("dishC").textContent = r1(sum[2]);
+      document.getElementById("dishF").textContent = r1(sum[3]);
+      const parts = [sum[1] * 4, sum[2] * 4, sum[3] * 9];
+      const total = parts[0] + parts[1] + parts[2];
+      const pct = parts.map(function (x) { return total ? Math.round(x / total * 100) : 0; });
+      const split = document.getElementById("dishSplit");
+      split.hidden = !total;
+      split.querySelectorAll("i").forEach(function (el, i) { el.style.flexGrow = String(pct[i]); });
+      document.getElementById("dishSplitText").textContent = total ? T.split.replace("{p}", pct[0]).replace("{c}", pct[1]).replace("{f}", pct[2]) : "";
+      document.getElementById("dishCount").textContent = dish.items.length ? countText(dish.items.length) : "";
+    }
+    function drawDishItems() {
+      dishItemsBox.textContent = "";
+      dish.items.forEach(function (it, index) {
+        const row = node("div", "ui-dishitem");
+        const top = node("div", "ui-dishitem__top");
+        const kcal = node("span", "num ui-dishitem__kcal");
+        kcal.dataset.dishKcal = "";
+        const del = node("button", "ui-meal__del");
+        del.type = "button";
+        del.setAttribute("aria-label", DT.remove_item.replace("{name}", it.name));
+        del.innerHTML = xIcon;
+        del.addEventListener("click", function () { dish.items.splice(index, 1); drawDishItems(); });
+        top.append(node("span", "ui-row__title", it.name), kcal, del);
+        const amt = node("div", "ui-dishitem__amt");
+        const input = node("input", "ui-input");
+        input.type = "number"; input.min = "0"; input.step = "any"; input.inputMode = "decimal";
+        input.value = it.amount ? String(r2(it.amount)) : "";
+        input.setAttribute("aria-label", DT.amount_of.replace("{name}", it.name));
+        input.addEventListener("input", function () { it.amount = Number(input.value) || 0; showDishTotals(); });
+        const unit = node("select", "ui-select");
+        unit.setAttribute("aria-label", DT.unit);
+        fillUnits(unit, it.food);
+        if (!Array.from(unit.options).some(function (o) { return o.value === it.unit; })) unit.add(new Option(unitText(it.food, it.unit), it.unit));
+        unit.value = it.unit;
+        unit.addEventListener("change", function () {
+          it.unit = unit.value;
+          it.amount = it.orig && it.unit === it.orig.unitKind ? it.orig.amount : Number(startAmount(it.food, it.unit));
+          input.value = String(r2(it.amount));
+          showDishTotals();
+        });
+        amt.append(input, unit);
+        row.append(top, amt);
+        dishItemsBox.appendChild(row);
+      });
+      document.getElementById("dishItemsEmpty").hidden = dish.items.length > 0;
+      showDishTotals();
+    }
+    function addDishItem(food) {
+      pickerMode(false);
+      if (!dish) return;
+      const unit = defaultUnit(food);
+      dish.items.push({ food: food, name: food.name, unit: unit, amount: unit === "g" || unit === "ml" ? 100 : 1 });
+      drawDishItems();
+      const inputs = dishItemsBox.querySelectorAll("input");
+      const last = inputs[inputs.length - 1];
+      if (last) window.setTimeout(function () { last.focus(); last.select(); }, 250);
+    }
+    function showDishError(text) {
+      dishError.hidden = !text;
+      dishError.querySelector("span").textContent = text || "";
+    }
+
+    // mode: "new" (make one), "edit" (a saved one), "log" (a saved one, for the diary), "logged" (in the diary).
+    function openDish(mode, src) {
+      src = src || {};
+      dish = { mode: mode, id: src.id || null, group: src.dish ? src.dish.group : null, name: src.name || src.food_name || "", items: [] };
+      if (mode === "logged") {
+        dish.items = (src.ingredients || []).map(function (g) {
+          const food = g.food ? payloadFood(g.food) : foodFromData({ id: "", name: g.food_name, kcal: 0, protein: 0, carbs: 0, fat: 0 });
+          const amount = Number(g.amount) || 0;
+          return {
+            logId: g.id, food: food, name: g.food_name, amount: amount, unit: g.unit_kind || "g",
+            orig: { amount: amount, unitKind: g.unit_kind || "g", kcal: Number(g.calories) || 0, p: Number(g.protein) || 0, c: Number(g.carbs) || 0, f: Number(g.fat) || 0 },
+          };
+        });
+        dishMeal.value = (src.ingredients && src.ingredients[0] && src.ingredients[0].meal_type) || activeMeal;
+      } else {
+        dish.items = (src.items || []).map(function (i) {
+          const food = payloadFood(i.food);
+          return { food: food, name: food.name, amount: Number(i.amount) || 0, unit: i.unit || defaultUnit(food) };
+        });
+        dishMeal.value = activeMeal;
+      }
+      dishName.value = dish.name;
+      document.getElementById("dishTitle").textContent = mode === "new" ? DT.new_title : (mode === "edit" ? DT.edit_title : dish.name);
+      document.getElementById("dishNameField").hidden = mode === "log";
+      document.getElementById("dishMealField").hidden = mode === "edit";
+      document.getElementById("dishHint").textContent = mode === "log" ? DT.hint_log : (mode === "logged" ? DT.hint_logged : DT.hint_new);
+      const save = document.getElementById("dishSave"), log = document.getElementById("dishLog");
+      save.hidden = mode !== "new" && mode !== "edit";
+      save.className = "ui-btn " + (mode === "edit" ? "ui-btn--primary" : "ui-btn--secondary");
+      log.hidden = mode !== "new" && mode !== "log";
+      log.textContent = mode === "new" ? DT.save_and_log : DT.add_to_diary;
+      document.getElementById("dishUpdate").hidden = mode !== "logged";
+      document.getElementById("dishDelete").hidden = mode !== "edit";
+      document.getElementById("dishEditSaved").hidden = mode !== "log";
+      showDishError("");
+      drawDishItems();
+      open("dishSheet");
+      if (mode === "new") window.setTimeout(function () { dishName.focus(); }, 250);
+    }
+    function dishBody() {
+      return {
+        name: dishName.value.trim() || dish.name,
+        items: dish.items.map(function (it) { return { log_id: it.logId || null, food_id: it.food.id, amount: it.amount, unit: it.unit }; }),
+      };
+    }
+    function dishReady(needName) {
+      if (needName && !dishName.value.trim()) { showDishError(DT.need_name); dishName.focus(); return false; }
+      if (!dish.items.length) { showDishError(DT.need_items); return false; }
+      const bad = dish.items.find(function (it) { return !(it.amount > 0); });
+      if (bad) { showDishError(DT.need_amount.replace("{name}", bad.name)); return false; }
+      showDishError("");
+      return true;
+    }
+    function postDish(url, body, button) {
+      button.disabled = true;
+      return fetch(url, {
+        method: "POST", body: JSON.stringify(body), credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken, "X-Requested-With": "XMLHttpRequest" },
+      }).then(json).finally(function () { button.disabled = false; });
+    }
+    function dayUpdated(data) {
+      if (data.dishes) setDishes(data.dishes);
+      if (data.nutrition_summary) { setRing(data.nutrition_summary); renderMeals(data.nutrition_summary.meal_sections); }
+      close("dishSheet");
+      toast(data.message);
+    }
+    function backToList(data) {
+      setDishes(data.dishes);
+      close("dishSheet");
+      drawDishList();
+      open("dishListSheet");
+      toast(data.message);
+    }
+    document.getElementById("dishSave").addEventListener("click", function () {
+      if (!dishReady(true)) return;
+      const body = dishBody();
+      if (dish.mode === "edit") body.id = dish.id;
+      postDish(dishUrls.save, body, this).then(backToList).catch(function (err) { showDishError(err.message); });
+    });
+    document.getElementById("dishLog").addEventListener("click", function () {
+      if (!dishReady(dish.mode === "new")) return;
+      const body = dishBody();
+      body.meal_type = dishMeal.value;
+      body.logged_for = activeDate;
+      if (dish.mode === "log") body.dish_id = dish.id; else body.save = true;
+      postDish(dishUrls.log, body, this).then(dayUpdated).catch(function (err) { showDishError(err.message); });
+    });
+    document.getElementById("dishUpdate").addEventListener("click", function () {
+      if (!dishReady(false)) return;
+      const body = dishBody();
+      body.meal_type = dishMeal.value;
+      postDish(dishUrls.edit.replace("GROUP", dish.group), body, this).then(dayUpdated).catch(function (err) { showDishError(err.message); });
+    });
+    document.getElementById("dishEditSaved").addEventListener("click", function () {
+      const saved = dishLib.find(function (d) { return d.id === dish.id; });
+      if (saved) openDish("edit", saved);
+    });
+    document.getElementById("dishDelete").addEventListener("click", function () {
+      const button = this, id = dish.id;
+      dsShowConfirm(DT.delete_q.replace("{name}", dish.name), function () {
+        postDish(dishUrls.del.replace("999999999", id), {}, button).then(backToList).catch(function (err) { showDishError(err.message); });
+      });
+    });
+
+    // Adding an ingredient: the food picker opens over the dish, without scanning or dishes.
+    let dishPicking = false;
+    function pickerMode(forDish) {
+      dishPicking = forDish;
+      pickSheet.classList.toggle("is-over", forDish);
+      pickSheet.querySelectorAll("[data-barcode-open], .ui-btnrow, [data-dish-open]").forEach(function (el) { el.hidden = forDish; });
+      document.getElementById("foodPickTitle").textContent = forDish ? DT.pick_title : DT.add_food;
+      if (forDish) document.getElementById("foodPickMeal").textContent = dishName.value.trim() || (dish && dish.name) || "";
+    }
+    document.getElementById("dishAddItem").addEventListener("click", function () {
+      pickerMode(true);
+      search.value = "";
+      activeTab = "all";
+      document.querySelectorAll("[data-food-tab]").forEach(function (x) { x.classList.toggle("is-active", x.dataset.foodTab === "all"); });
+      filter();
+      open("foodPickSheet");
+    });
+    root.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-dish-log]");
+      if (!btn || !dishLogs[btn.dataset.dishLog]) return;
+      openDish("logged", dishLogs[btn.dataset.dishLog]);
+    });
+
+    // The saved list.
+    function setDishes(list) {
+      dishLib = list || [];
+      document.getElementById("dishEntrySub").textContent = dishLib.length === 1 ? DT.entry_1 : dishLib.length ? DT.entry_n.replace("{n}", dishLib.length) : DT.entry_none;
+    }
+    function drawDishList() {
+      const box = document.getElementById("dishList");
+      const q = (dishSearch.value || "").trim().toLowerCase();
+      box.textContent = "";
+      const shown = dishLib.filter(function (d) { return !q || d.name.toLowerCase().indexOf(q) !== -1; });
+      shown.forEach(function (d) {
+        const row = node("div", "ui-row");
+        const pick = node("button", "ui-foodpick");
+        pick.type = "button";
+        const main = node("span", "ui-row__main");
+        main.append(node("span", "ui-row__title", d.name),
+                    node("span", "ui-row__sub", countText(d.items.length) + " · " + fmtInt(d.calories) + " kcal · P " + r1(d.protein) + " · C " + r1(d.carbs) + " · F " + r1(d.fat)));
+        pick.appendChild(main);
+        pick.addEventListener("click", function () { close("dishListSheet"); openDish("log", d); });
+        const edit = node("button", "ui-meal__del");
+        edit.type = "button";
+        edit.setAttribute("aria-label", DT.edit_title + ": " + d.name);
+        edit.innerHTML = document.getElementById("dishEditIconTpl").innerHTML;
+        edit.addEventListener("click", function () { close("dishListSheet"); openDish("edit", d); });
+        row.append(pick, edit);
+        box.appendChild(row);
+      });
+      document.getElementById("dishListEmpty").hidden = shown.length > 0;
+      document.getElementById("dishListEmptyText").textContent = q ? DT.empty_search : DT.empty;
+    }
+    dishSearch.addEventListener("input", drawDishList);
+    document.querySelector("[data-dish-open]").addEventListener("click", function () {
+      close("foodPickSheet");
+      document.getElementById("dishListMeal").textContent = T.meals[activeMeal];
+      dishSearch.value = "";
+      drawDishList();
+      open("dishListSheet");
+    });
+    document.querySelector("[data-dish-new]").addEventListener("click", function () {
+      close("dishListSheet");
+      openDish("new", {});
+    });
+    setDishes(dishLib);
 
     // ----- Target slider -----
     const slider = document.getElementById("targetSlider");

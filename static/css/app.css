@@ -1265,3 +1265,20 @@ body.ui.ui-page--stickytop .ui-wstats { position: static; box-shadow: none; }
 .ui-filepick:focus-within { outline: 2px solid var(--olive); outline-offset: 2px; }
 .ui-filepick .ui-row__main { min-width: 0; }
 .ui-filepick .ui-row__title { overflow-wrap: anywhere; }
+
+/* ---------- Dishes (Nutrition) ---------- */
+.ui-sheet-backdrop.is-over { z-index: 1001; }  /* the food picker over the dish it adds to */
+.ui-dishentry { width: 100%; padding: 12px 14px; font: inherit; color: inherit; text-align: left; cursor: pointer; flex: none; }
+.ui-dishentry .ui-row__main { min-width: 0; }
+.ui-dishmark { flex: none; width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; background: var(--khaki-tint); color: var(--olive); }
+.ui-dishmark svg { width: 16px; height: 16px; }
+.ui-dish__head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.ui-dish__list { display: flex; flex-direction: column; }
+.ui-dishitem { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
+.ui-dishitem:first-child { border-top: 0; padding-top: 2px; }
+.ui-dishitem__top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ui-dishitem__top .ui-row__title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ui-dishitem__kcal { flex: none; font-size: 15px; color: var(--muted); }
+.ui-dishitem__amt { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 8px; }
+.ui-dish__delete { color: var(--bad); align-self: center; }
+.ui-dish > .ui-btn--quiet { align-self: center; }

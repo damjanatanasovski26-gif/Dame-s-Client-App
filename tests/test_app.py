@@ -29,6 +29,7 @@ import training
 import workouts
 import train_stats
 import workout_import
+import dishes
 
 
 @event.listens_for(Engine, "connect")
@@ -2896,6 +2897,145 @@ class TrainerAppTests(unittest.TestCase):
         with app.app_context():
             self.assertEqual(workouts.Workout.query.count(), 0)
             self.assertEqual(workouts.WorkoutSet.query.count(), 0)
+
+    # ----- Dishes -----
+    def _dish_foods(self, client_id):
+        with app.app_context():
+            rice = FoodItem(client_id=client_id, name="Rice", calories_per_100g=130, protein_per_100g=2.7, carbs_per_100g=28, fat_per_100g=0.3)
+            chicken = FoodItem(client_id=client_id, name="Chicken", calories_per_100g=165, protein_per_100g=31, fat_per_100g=3.6)
+            oil = FoodItem(client_id=client_id, name="Olive oil", calories_per_100g=884, fat_per_100g=100)
+            db.session.add_all([rice, chicken, oil])
+            db.session.commit()
+            return rice.id, chicken.id, oil.id
+
+    def test_dish_save_log_edit_and_delete(self):
+        client_id = self._create_client(name="Dana")
+        self._create_user("dana_user", "pass123", client_id=client_id)
+        rice, chicken, oil = self._dish_foods(client_id)
+        self._login("dana_user", "pass123")
+        base = f"/client/{client_id}/nutrition"
+
+        resp = self.client.post(f"{base}/dishes/save", json={"name": "  Chicken   rice bowl ", "items": [
+            {"food_id": rice, "amount": "200", "unit": "g"}, {"food_id": chicken, "amount": 150, "unit": "g"}]})
+        body = resp.get_json()
+        self.assertTrue(body["success"], body)
+        dish = body["dishes"][0]
+        self.assertEqual(dish["name"], "Chicken rice bowl")
+        self.assertEqual(dish["calories"], round(260 + 247.5, 1))
+        self.assertEqual(len(dish["items"]), 2)
+
+        # Log it with one amount changed for this time; the saved dish stays as it was.
+        resp = self.client.post(f"{base}/dishes/log", json={
+            "dish_id": dish["id"], "name": dish["name"], "meal_type": "lunch", "logged_for": "2026-03-21",
+            "items": [{"food_id": rice, "amount": 100, "unit": "g"}, {"food_id": chicken, "amount": 150, "unit": "g"}]})
+        body = resp.get_json()
+        self.assertTrue(body["success"], body)
+        summary = body["nutrition_summary"]
+        lunch = next(m for m in summary["meal_sections"] if m["key"] == "lunch")
+        self.assertEqual(len(lunch["items"]), 1)
+        row = lunch["items"][0]
+        self.assertEqual(row["food_name"], "Chicken rice bowl")
+        self.assertEqual(row["quantity_label"], "2 ingredients")
+        self.assertAlmostEqual(row["calories"], 130 + 247.5, places=1)
+        self.assertEqual([i["food_name"] for i in row["ingredients"]], ["Rice", "Chicken"])
+        self.assertAlmostEqual(summary["totals"]["calories"], 130 + 247.5, places=1)
+        with app.app_context():
+            self.assertEqual(db.session.get(dishes.Dish, dish["id"]).items[0]["amount"], 200)
+            entries = FoodLogEntry.query.filter_by(client_id=client_id).order_by(FoodLogEntry.id).all()
+            self.assertEqual(len(entries), 2)
+            group = entries[0].dish_group
+            self.assertTrue(group and all(e.dish_group == group for e in entries))
+            rice_log, chicken_log = entries[0].id, entries[1].id
+
+        page = self.client.get(f"/client/{client_id}?tab=nutrition&nutrition_date=2026-03-21").data.decode()
+        self.assertIn(f'data-dish-log="{group}"', page)
+        self.assertIn("Chicken rice bowl", page)
+
+        # Edit in the diary: more chicken, rice taken out, oil added, moved to dinner.
+        resp = self.client.post(f"{base}/dish-logs/{group}/edit", json={
+            "name": "Chicken bowl", "meal_type": "dinner",
+            "items": [{"log_id": chicken_log, "amount": 200, "unit": "g"}, {"food_id": oil, "amount": 10, "unit": "g"}]})
+        body = resp.get_json()
+        self.assertTrue(body["success"], body)
+        dinner = next(m for m in body["nutrition_summary"]["meal_sections"] if m["key"] == "dinner")
+        row = dinner["items"][0]
+        self.assertEqual(row["food_name"], "Chicken bowl")
+        self.assertAlmostEqual(row["calories"], 330 + 88.4, places=1)
+        self.assertAlmostEqual(row["fat"], 7.2 + 10, places=1)
+        with app.app_context():
+            entries = FoodLogEntry.query.filter_by(client_id=client_id).order_by(FoodLogEntry.id).all()
+            self.assertEqual([e.food_name for e in entries], ["Chicken", "Olive oil"])
+            self.assertEqual(entries[0].id, chicken_log)
+            self.assertIsNone(db.session.get(FoodLogEntry, rice_log))
+            self.assertEqual({e.meal_type for e in entries}, {"dinner"})
+
+        # Bad input changes nothing.
+        resp = self.client.post(f"{base}/dish-logs/{group}/edit", json={"items": []})
+        self.assertEqual(resp.status_code, 400)
+        resp = self.client.post(f"{base}/dish-logs/{group}/edit", json={"items": [{"log_id": chicken_log, "amount": 0, "unit": "g"}]})
+        self.assertEqual(resp.status_code, 400)
+        with app.app_context():
+            self.assertEqual(FoodLogEntry.query.filter_by(client_id=client_id).count(), 2)
+
+        # Deleting the saved dish keeps the diary; removing the diary row removes all of it.
+        self.assertTrue(self.client.post(f"{base}/dishes/{dish['id']}/delete").get_json()["success"])
+        with app.app_context():
+            self.assertEqual(FoodLogEntry.query.filter_by(client_id=client_id).count(), 2)
+        self.assertEqual(self.client.post(f"{base}/dish-logs/{group}/delete").status_code, 302)
+        with app.app_context():
+            self.assertEqual(FoodLogEntry.query.filter_by(client_id=client_id).count(), 0)
+
+    def test_new_dish_can_be_saved_while_logging(self):
+        client_id = self._create_client(name="Eli")
+        self._create_user("eli_user", "pass123", client_id=client_id)
+        rice, chicken, _ = self._dish_foods(client_id)
+        self._login("eli_user", "pass123")
+        resp = self.client.post(f"/client/{client_id}/nutrition/dishes/log", json={
+            "name": "Plate", "save": True, "meal_type": "dinner", "logged_for": "2026-03-21",
+            "items": [{"food_id": rice, "amount": 1, "unit": "cup"}]})
+        self.assertEqual(resp.status_code, 400)  # a cup of rice needs its size first
+        resp = self.client.post(f"/client/{client_id}/nutrition/dishes/log", json={
+            "name": "Plate", "save": True, "meal_type": "dinner", "logged_for": "2026-03-21",
+            "items": [{"food_id": rice, "amount": 150, "unit": "g"}, {"food_id": chicken, "amount": 100, "unit": "g"}]})
+        body = resp.get_json()
+        self.assertTrue(body["saved"])
+        self.assertEqual([d["name"] for d in body["dishes"]], ["Plate"])
+        with app.app_context():
+            dish_id = dishes.Dish.query.one().id
+            self.assertEqual({e.dish_id for e in FoodLogEntry.query.all()}, {dish_id})
+
+    def test_dishes_belong_to_their_client(self):
+        alice = self._create_client(name="Alice")
+        bob = self._create_client(name="Bob")
+        self._create_user("alice_user", "pass123", client_id=alice)
+        self._create_user("bob_user", "pass123", client_id=bob)
+        self._create_user("coach", "pass123", role="admin")
+        rice, chicken, _ = self._dish_foods(alice)
+        self._login("alice_user", "pass123")
+        dish = self.client.post(f"/client/{alice}/nutrition/dishes/save", json={
+            "name": "Bowl", "items": [{"food_id": rice, "amount": 100, "unit": "g"}]}).get_json()["dishes"][0]
+        self.client.post(f"/client/{alice}/nutrition/dishes/log", json={
+            "dish_id": dish["id"], "name": "Bowl", "logged_for": "2026-03-21",
+            "items": [{"food_id": rice, "amount": 100, "unit": "g"}]})
+        with app.app_context():
+            group = FoodLogEntry.query.first().dish_group
+        self.client.get("/logout")
+
+        self._login("bob_user", "pass123")
+        self.assertEqual(self.client.post(f"/client/{alice}/nutrition/dishes/save", json={"name": "X", "items": []}).status_code, 403)
+        self.assertEqual(self.client.post(f"/client/{alice}/nutrition/dish-logs/{group}/edit", json={}).status_code, 403)
+        self.assertEqual(self.client.post(f"/client/{alice}/nutrition/dish-logs/{group}/delete").status_code, 403)
+        self.assertEqual(self.client.post(f"/client/{bob}/nutrition/dish-logs/{group}/delete").status_code, 404)
+        self.assertEqual(self.client.post(f"/client/{bob}/nutrition/dishes/{dish['id']}/delete").status_code, 404)
+        self.client.get("/logout")
+
+        self._login("coach", "pass123")
+        page = self.client.get(f"/client/{alice}?tab=nutrition&nutrition_date=2026-03-21").data.decode()
+        self.assertIn(f'data-dish-log="{group}"', page)
+        self.client.post(f"/delete/{alice}")
+        with app.app_context():
+            self.assertEqual(dishes.Dish.query.count(), 0)
+            self.assertEqual(FoodLogEntry.query.count(), 0)
 
 if __name__ == "__main__":
     unittest.main()
