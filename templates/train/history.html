@@ -31,6 +31,7 @@
   </span>
   {{ chevron() }}
 </a>
+{{ import_link() }}
 
 {% for row in workouts %}
 <a class="ui-card ui-whist" href="{{ url_for('workout_page', client_id=client.id, workout_id=row.w.id) }}" data-ds-nav>
@@ -52,7 +53,6 @@
   {% endif %}
 </a>
 {% else %}
-{{ import_link() }}
 <section class="ui-card">
   <div class="ui-empty">{{ icon("clock") }}<span>{{ t("No workouts yet. Start one from a routine, or start an empty workout.") }}</span></div>
 </section>
@@ -61,5 +61,4 @@
 {% if more %}
 {{ button(t("Show older"), href=url_for('train_history', client_id=client.id, page=page + 1), variant="secondary", block=True, nav=True) }}
 {% endif %}
-{% if workouts %}{{ import_link() }}{% endif %}
 {% endblock %}
