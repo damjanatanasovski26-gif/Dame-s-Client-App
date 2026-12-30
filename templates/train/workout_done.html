@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "ui.html" import icon, top, flash, csrf, button %}
-{% from "train/parts.html" import tile, chevron, medal %}
+{% from "train/parts.html" import tile, chevron, medal, ex_thumb %}
 {% set title = workout.name %}
 
 {% block content %}
@@ -62,7 +62,7 @@
 {% for ex in exercises %}
 <section class="ui-card ui-wlog">
   <a class="ui-row ui-tilerow" href="{{ url_for('exercise_detail', exercise_id=ex.exercise.id, client=client.id, tab='history', back=request.path) }}" data-ds-nav>
-    {{ tile(icon_name="eq-" ~ ex.exercise.equipment) }}
+    {{ ex_thumb(ex.exercise.id, ex.exercise.equipment, big=True) }}
     <span class="ui-row__main">
       <span class="ui-row__title">{{ ex.exercise.name }}</span>
       {% if ex.note %}<span class="ui-row__sub ui-routine__note">{{ ex.note }}</span>{% endif %}

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "ui.html" import icon, top, pill %}
-{% from "train/parts.html" import medal, chevron %}
+{% from "train/parts.html" import medal, chevron, ex_thumb %}
 {% set title = exercise.name %}
 
 {% block content %}
@@ -10,7 +10,7 @@
   <canvas class="ui-viewer__stage" id="exStage"></canvas>
 
   <div class="ui-viewer__top">
-    <span class="ui-viewer__hint" id="exHint">{{ icon("rotate", 14) }}{{ t("Drag to turn") }}</span>
+    <span class="ui-viewer__hint" id="exHint" title="{{ t('Drag to turn') }}">{{ icon("rotate", 14) }}<span class="ui-viewer__hinttext">{{ t("Drag to turn") }}</span></span>
     <div class="ui-viewer__body" role="group" aria-label="{{ t('Body') }}">
       <button type="button" data-body="male" aria-pressed="true">{{ t("Male") }}</button>
       <button type="button" data-body="female" aria-pressed="false">{{ t("Female") }}</button>
@@ -24,7 +24,8 @@
         <button type="button" class="ui-btn ui-btn--secondary ui-btn--sm" id="exRetry">{{ t("Try again") }}</button></span>
       <span data-state="nogl" hidden>{{ icon("alert") }}{{ t("This device can't show 3D. Turn on hardware acceleration in the browser, or try another device.") }}</span>
     {% else %}
-      <span data-state="off">{{ icon("strength") }}{{ t("3D models aren't set up yet.") }}</span>
+      <span data-state="off">{{ icon("strength") }}{{ t("3D models aren't set up yet.") }}
+        {% if viewer_is_admin and models_missing %}<small class="ui-viewer__missing">{{ t("The app can't find these Railway variables:") }} {% for name in models_missing %}<code>{{ name }}</code>{{ ", " if not loop.last }}{% endfor %}</small>{% endif %}</span>
     {% endif %}
   </div>
 
@@ -91,7 +92,7 @@
   <div class="ui-rows">
     {% for s in similar %}
     <a class="ui-row" href="{{ url_for('exercise_detail', exercise_id=s.id) }}" data-ds-nav>
-      <span class="ui-section__icon">{{ icon("eq-" ~ s.equipment) }}</span>
+      {{ ex_thumb(s.id, s.equipment) }}
       <span class="ui-row__main">
         <span class="ui-row__title">{{ s.name }}</span>
         <span class="ui-row__sub">{{ s.primary_label }} · {{ s.equipment_label }}</span>

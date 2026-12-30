@@ -125,7 +125,7 @@
       const ex = catalog[item.id];
       const node = el("article", "ui-card ui-rx");
       const head = el("div", "ui-rx__head");
-      const ic = el("span", "ui-section__icon"); ic.innerHTML = icons["eq-" + ex.eq] || "";
+      const ic = window.dsExThumb(ex.id, icons["eq-" + ex.eq]);
       const title = el("div", "ui-row__main");
       title.append(el("span", "ui-row__title", ex.name), el("span", "ui-row__sub", ex.primary.map(function (m) { return D.muscles[m] || m; }).join(", ") + " · " + (eqLabels[ex.eq] || "")));
       const menu = el("details", "ui-menu");
@@ -186,7 +186,7 @@
     const picker = trainPicker({
       rows: D.rows, muscles: D.muscles, eqLabels: eqLabels, icons: icons, text: PICK_TEXT,
       onDone: function (ids) {
-        ids.forEach(function (id) { items.push({ id: id, rest: 0, note: "", sets: [0, 1, 2].map(function () { return { kg: null, reps: null, type: "normal" }; }) }); });
+        ids.forEach(function (id) { items.push({ id: id, rest: 90, note: "", sets: [0, 1, 2].map(function () { return { kg: null, reps: null, type: "normal" }; }) }); });
         touch();
         render();
         if (list.lastElementChild) list.lastElementChild.scrollIntoView({ behavior: "smooth", block: "center" });

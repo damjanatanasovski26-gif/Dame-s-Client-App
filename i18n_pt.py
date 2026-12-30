@@ -996,6 +996,7 @@ PT = {
     "{time} · {sets} sets · {kg} kg": "{time} · {sets} séries · {kg} kg",
 
     # Exercise tabs, replacing exercises, updating routines
+    "The app can't find these Railway variables:": "A aplicação não encontra estas variáveis no Railway:",
     "About": "Sobre",
     "All time": "Desde o início",
     "Chart": "Gráfico",

@@ -2396,6 +2396,23 @@ class TrainerAppTests(unittest.TestCase):
         self.assertEqual(settings["prefix"], "ttf/v2")
         self.assertEqual(exercise_library.ExerciseStorage(s3=settings).csp_origins()[0], "https://t3.storageapi.dev")
 
+    def test_missing_bucket_settings_are_named(self):
+        self.assertEqual(exercise_library.missing_s3_settings({}), [
+            "EXERCISE_S3_BUCKET", "EXERCISE_S3_ENDPOINT", "EXERCISE_S3_ACCESS_KEY_ID", "EXERCISE_S3_SECRET_ACCESS_KEY"])
+        # Railway's own bucket names, through a variable reference, are enough.
+        self.assertEqual(exercise_library.missing_s3_settings({
+            "BUCKET": "b", "ENDPOINT": "e", "ACCESS_KEY_ID": "k", "SECRET_ACCESS_KEY": "s"}), [])
+        # A key from one pair and a secret from another don't make a pair.
+        self.assertEqual(exercise_library.missing_s3_settings({
+            "BUCKET": "b", "ENDPOINT": "e", "EXERCISE_S3_ACCESS_KEY_ID": "k", "SECRET_ACCESS_KEY": "s"}),
+            ["EXERCISE_S3_ACCESS_KEY_ID + EXERCISE_S3_SECRET_ACCESS_KEY (same pair)"])
+
+    def test_every_exercise_has_a_picture(self):
+        folder = os.path.join(app_module.app.static_folder, "images", "exercises")
+        missing = [e["id"] for e in exercise_library.all_exercises()
+                   if not os.path.exists(os.path.join(folder, e["id"] + ".webp"))]
+        self.assertEqual(missing, [])
+
     def test_licenses_page_lists_the_3d_licences(self):
         self._create_user("coach", "pass123", role="admin")
         self._login("coach", "pass123")

@@ -173,6 +173,27 @@ def s3_settings(environ=None):
     }
 
 
+def missing_s3_settings(environ=None):
+    """The bucket variables the app can't find, by name (never their values)."""
+    environ = os.environ if environ is None else environ
+    missing = []
+    if not _env(environ, "EXERCISE_S3_BUCKET", "BUCKET"):
+        missing.append("EXERCISE_S3_BUCKET")
+    if not _env(environ, "EXERCISE_S3_ENDPOINT", "ENDPOINT"):
+        missing.append("EXERCISE_S3_ENDPOINT")
+    if _key_pair(environ) == ("", ""):
+        has_key = _env(environ, "EXERCISE_S3_ACCESS_KEY_ID", "READ_ONLY_ACCESS_KEY_ID", "ACCESS_KEY_ID")
+        has_secret = _env(environ, "EXERCISE_S3_SECRET_ACCESS_KEY", "READ_ONLY_SECRET_ACCESS_KEY", "SECRET_ACCESS_KEY")
+        if not has_key:
+            missing.append("EXERCISE_S3_ACCESS_KEY_ID")
+        if not has_secret:
+            missing.append("EXERCISE_S3_SECRET_ACCESS_KEY")
+        if has_key and has_secret:
+            # Both halves are there, but from different pairs.
+            missing.append("EXERCISE_S3_ACCESS_KEY_ID + EXERCISE_S3_SECRET_ACCESS_KEY (same pair)")
+    return missing
+
+
 class ExerciseStorage:
     """Where /exercise-data/<path> is answered from."""
 

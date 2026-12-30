@@ -540,7 +540,8 @@ def train_history(client_id):
         for index, item in enumerate(w.exercises or []):
             exercise = exercise_library.get_exercise(item.get("id"))
             if exercise:
-                lines.append(f"{counts.get((w.id, index), 0)} × {exercise['name']}")
+                lines.append({"text": f"{counts.get((w.id, index), 0)} × {exercise['name']}",
+                              "id": exercise["id"], "equipment": exercise["equipment"]})
         workouts.append({"w": w, "when": when_label(w.started_at), "duration": duration_label(w.seconds),
                          "lines": lines[:4], "more": max(0, len(lines) - 4)})
     return render_template(

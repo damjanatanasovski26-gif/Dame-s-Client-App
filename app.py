@@ -6452,6 +6452,7 @@ def exercise_detail(exercise_id):
         muscles=muscles,
         similar=similar_exercises(exercise),
         models_ready=exercise_storage().mode is not None,
+        models_missing=exercise_library.missing_s3_settings() if exercise_storage().mode is None else [],
         data_base=url_for("exercise_asset", path=""),
         # Only a path on this site ("//x" and "/\\x" would leave it).
         back_href=back if back.startswith("/") and not back.startswith(("//", "/\\")) else url_for("exercise_library_page"),

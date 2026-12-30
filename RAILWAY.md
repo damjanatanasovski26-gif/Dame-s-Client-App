@@ -56,7 +56,14 @@ Optional push reminders:
    - `EXERCISE_S3_SECRET_ACCESS_KEY=${{exercise-data.READ_ONLY_SECRET_ACCESS_KEY}}`
    - `EXERCISE_S3_URL_STYLE=path` only if the bucket's Credentials tab says to use path-style URLs.
 
-   Without these the library still works, and the 3D viewer says the models aren't set up.
+   `exercise-data` is the bucket's name in these lines: use your bucket's own name, or add each one
+   with **New Variable → Add Reference** and pick the bucket. Variables go on the **app** service (not
+   the bucket), and Railway only applies them after you click **Deploy** on the staged changes.
+
+   Without these the library still works, and the 3D viewer says the models aren't set up. Signed in
+   as the coach, that message also names the variables the app can't find (names only, never values).
+   Exercise pictures in the lists ship with the app (`static/images/exercises/<id>.webp`, rendered from
+   the 3D clips with the same player), so they show even without the bucket.
    The catalog (names, muscles, form mistakes) is in `exercise_library/catalog.json`; rebuild it with
    `python scripts/build_exercise_catalog.py ../talktofit` when TalkToFit adds exercises. New 3D files
    go under a new `EXERCISE_S3_PREFIX` (default `talktofit/v1`) so phones don't keep old cached copies.

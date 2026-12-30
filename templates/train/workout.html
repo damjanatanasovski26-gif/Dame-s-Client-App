@@ -302,7 +302,7 @@
       const ex = catalog[item.id];
       const node = el("article", "ui-card ui-rx");
       const head = el("div", "ui-rx__head");
-      const ic = el("span", "ui-section__icon"); ic.innerHTML = icons["eq-" + ex.eq] || "";
+      const ic = window.dsExThumb(ex.id, icons["eq-" + ex.eq]);
       const title = el("a", "ui-row__main ui-wx__name");
       title.href = D.exercise_url.replace("__id__", ex.id);
       title.setAttribute("data-ds-nav", "");

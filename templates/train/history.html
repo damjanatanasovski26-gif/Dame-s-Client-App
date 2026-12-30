@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "ui.html" import icon, top, flash, button %}
-{% from "train/parts.html" import lib_tabs, workout_cta, medal with context %}
+{% from "train/parts.html" import lib_tabs, workout_cta, medal, ex_thumb with context %}
 {% set title = t("History") %}
 {% set hide_livebar = True %}
 
@@ -25,7 +25,7 @@
   </span>
   {% if row.lines %}
   <span class="ui-whist__ex">
-    {% for line in row.lines %}<span>{{ line }}</span>{% endfor %}
+    {% for line in row.lines %}<span class="ui-whist__line">{{ ex_thumb(line.id, line.equipment) }}<span>{{ line.text }}</span></span>{% endfor %}
     {% if row.more %}<span class="ui-muted">{{ t("+{n} more", n=row.more) }}</span>{% endif %}
   </span>
   {% endif %}

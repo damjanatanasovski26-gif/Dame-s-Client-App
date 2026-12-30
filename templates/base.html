@@ -15,6 +15,29 @@
   <link rel="preload" href="{{ url_for('static', filename='fonts/SofiaSansCondensed-Variable.woff2') }}" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="{{ url_for('static', filename='fonts/Manrope-Variable.woff2') }}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v={{ asset_v('css/app.css') }}">
+  <script>
+    // Exercise pictures for lists drawn in script; a picture that fails to load removes itself
+    // and leaves the equipment icon under it.
+    window.dsExThumb = function (id, iconHtml) {
+      const box = document.createElement("span");
+      box.className = "ui-exthumb";
+      box.setAttribute("aria-hidden", "true");
+      box.innerHTML = iconHtml || "";
+      const img = document.createElement("img");
+      img.className = "ui-exthumb__img";
+      img.alt = "";
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.width = img.height = 160;
+      img.src = {{ url_for('static', filename='images/exercises/')|tojson }} + encodeURIComponent(id) + ".webp";
+      box.appendChild(img);
+      return box;
+    };
+    document.addEventListener("error", function (e) {
+      const el = e.target;
+      if (el && el.classList && el.classList.contains("ui-exthumb__img")) el.remove();
+    }, true);
+  </script>
 </head>
 {%- set show_livebar = live_workout and not no_nav and not hide_livebar -%}
 <body class="ui {{ 'ui--no-nav ' if no_nav else '' }}{{ 'ui--livebar ' if show_livebar else '' }}{{ page_class or '' }}">

@@ -855,13 +855,17 @@ body.ui .ui-login__headline { color: #FFFDF7; font-size: 38px; text-transform: u
 .ui-viewer__stage:active { cursor: grabbing; }
 .ui-viewer__top { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; pointer-events: none; }
 .ui-viewer__top > * { pointer-events: auto; }
-.ui-viewer__hint { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: rgba(255, 253, 247, .82); color: var(--muted); font-size: 12px; font-weight: 700; }
+.ui-viewer__hint { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: rgba(255, 253, 247, .82); color: var(--muted); font-size: 12px; font-weight: 700; white-space: nowrap; }
+/* Small phones: the body switch needs the room, so the hint keeps only its icon. */
+@media (max-width: 400px) { .ui-viewer__hinttext { display: none; } .ui-viewer__hint { padding: 7px; } }
 .ui-viewer__body { display: inline-grid; grid-auto-flow: column; padding: 3px; border-radius: 999px; background: rgba(255, 253, 247, .9); border: 1px solid var(--line); }
 .ui-viewer__body button { border: 0; background: transparent; padding: 6px 12px; border-radius: 999px; font: inherit; font-size: 13px; font-weight: 700; color: var(--muted); cursor: pointer; }
 .ui-viewer__body button[aria-pressed="true"] { background: var(--olive); color: var(--olive-ink); }
 .ui-viewer__status { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--muted); font-weight: 700; font-size: 14px; }
 .ui-viewer__status > span { display: grid; justify-items: center; gap: 10px; max-width: 300px; }
 .ui-viewer__status svg { width: 28px; height: 28px; color: var(--khaki-deep); }
+.ui-viewer__missing { font-weight: 500; font-size: 12px; line-height: 1.5; }
+.ui-viewer__missing code { font-size: 11px; background: rgba(0,0,0,.06); padding: 1px 4px; border-radius: 4px; word-break: break-all; }
 .ui-viewer__bar {
   position: absolute; left: 10px; right: 10px; bottom: 10px;
   display: flex; align-items: center; gap: 10px; padding: 6px;
@@ -896,7 +900,8 @@ body.ui .ui-login__headline { color: #FFFDF7; font-size: 38px; text-transform: u
 
 /* ---------- Training library: programs, routines, routine builder ---------- */
 .ui-libtabs { margin: -2px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.ui-libtabs a { padding: 8px 4px; font-size: 13.5px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ui-libtabs a { padding: 8px 2px; font-size: clamp(11.5px, 3.5vw, 13.5px); letter-spacing: -.01em; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 380px) { .ui-libtabs { gap: 4px; } }
 .ui-tilelist { padding-block: 8px; }
 .ui-tilerow { gap: 14px; }
 .ui-tile {
@@ -1127,7 +1132,11 @@ body.ui .ui-wdone h2 { color: var(--olive-ink); margin: 0 0 6px; font-family: va
 .ui-whist__head .ui-row__title { font-size: 17px; }
 .ui-whist__stats { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13.5px; font-weight: 700; }
 .ui-whist__stats svg { vertical-align: -2px; color: var(--muted); }
-.ui-whist__ex { display: grid; gap: 3px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+.ui-whist__ex { display: grid; gap: 6px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+.ui-whist__line { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ui-whist__line > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-whist__line .ui-exthumb { width: 34px; height: 34px; border-radius: 9px; }
+.ui-whist__line .ui-exthumb > svg { width: 16px; height: 16px; }
 
 /* Exercise page: About / History / Progress / Records */
 .ui-expanel { display: flex; flex-direction: column; gap: var(--gap); }
@@ -1168,3 +1177,14 @@ body.ui.ui-page--stickytop #dsPageRoot > .ui-top {
 body.ui.ui-page--stickytop .ui-wstats { position: static; box-shadow: none; }
 .ui-picker .ui-picker__list > * { flex-shrink: 0; }
 .ui-picker-single, #pickSheet.is-single .ui-pick__check { display: none; }
+
+/* ---------- Exercise pictures (a still from each 3D clip) ---------- */
+.ui-exthumb {
+  position: relative; width: 48px; height: 48px; flex: none; border-radius: 12px; overflow: hidden;
+  display: grid; place-items: center;
+  background: var(--khaki-tint); color: var(--olive);
+}
+.ui-exthumb--big { width: 56px; height: 56px; border-radius: 14px; }
+.ui-exthumb > svg { width: 22px; height: 22px; opacity: .55; }
+/* Opaque, so the icon under it only shows when the picture is missing. */
+.ui-exthumb__img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; padding: 2px; background: inherit; }

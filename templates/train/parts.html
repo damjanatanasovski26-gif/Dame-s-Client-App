@@ -15,6 +15,11 @@
 <span class="ui-tile"{% if color %} style="--tile:{{ color }}"{% endif %} aria-hidden="true">{% if icon_name %}{{ icon(icon_name, 24) }}{% else %}{{ text }}{% endif %}</span>
 {%- endmacro %}
 
+{# An exercise's picture: a still from its 3D clip, with the equipment icon under it. #}
+{% macro ex_thumb(ex_id, equipment, big=False) -%}
+<span class="ui-exthumb{{ ' ui-exthumb--big' if big }}" aria-hidden="true">{{ icon("eq-" ~ equipment, 22) }}<img class="ui-exthumb__img" src="{{ url_for('static', filename='images/exercises/' ~ ex_id ~ '.webp') }}" alt="" loading="lazy" decoding="async" width="160" height="160"></span>
+{%- endmacro %}
+
 {% macro chevron() -%}
 <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
 {%- endmacro %}
@@ -136,7 +141,7 @@
           const b = node("button", "ui-row ui-pick");
           b.type = "button";
           b.setAttribute("aria-pressed", String(picked.indexOf(r[0]) !== -1));
-          const ic = node("span", "ui-section__icon"); ic.innerHTML = opts.icons["eq-" + r[2]] || "";
+          const ic = window.dsExThumb(r[0], opts.icons["eq-" + r[2]]);
           const main = node("span", "ui-row__main");
           main.append(node("span", "ui-row__title", r[1]), node("span", "ui-row__sub", muscles(r[3]) + " · " + (opts.eqLabels[r[2]] || "")));
           const check = node("span", "ui-pick__check"); check.innerHTML = opts.icons.check;

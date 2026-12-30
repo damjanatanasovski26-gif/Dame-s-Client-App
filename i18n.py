@@ -1005,6 +1005,7 @@ MK = {
     "{time} · {sets} sets · {kg} kg": "{time} · {sets} серии · {kg} kg",
 
     # Exercise tabs, replacing exercises, updating routines
+    "The app can't find these Railway variables:": "Апликацијата не ги наоѓа овие променливи во Railway:",
     "About": "За вежбата",
     "All time": "Вкупно",
     "Chart": "Графикон",
