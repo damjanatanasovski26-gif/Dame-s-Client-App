@@ -142,6 +142,7 @@
       });
       menu.append(summary, panel);
       head.append(ic, title, menu);
+      head.setAttribute("data-hold", "");  // hold it for the same menu (ds-components.js)
 
       const note = el("input", "ui-rx__note");
       note.value = item.note; note.placeholder = T.note; note.maxLength = 300; note.setAttribute("aria-label", T.note);

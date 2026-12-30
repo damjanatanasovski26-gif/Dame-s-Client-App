@@ -53,6 +53,7 @@
     {{ button(t("Save"), type="submit", block=True) }}
   </form>
 {% endcall %}
+{% if editable and request.args.get('rename') %}<script>document.getElementById("renameProgramSheet").classList.add("is-open");</script>{% endif %}
 {% endif %}
 
 {% if copy_targets %}

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "ui.html" import icon, top, flash, button %}
+{% from "ui.html" import icon, top, flash, button, csrf %}
 {% from "train/parts.html" import lib_tabs, workout_cta, medal, ex_thumb, chevron with context %}
 {% set title = t("History") %}
 {% set hide_livebar = True %}
@@ -34,7 +34,8 @@
 {{ import_link() }}
 
 {% for row in workouts %}
-<a class="ui-card ui-whist" href="{{ url_for('workout_page', client_id=client.id, workout_id=row.w.id) }}" data-ds-nav>
+{% set deletable = row.w.finished_at and (viewer_is_admin or row.w.logged_by == "client") %}
+<a class="ui-card ui-whist" href="{{ url_for('workout_page', client_id=client.id, workout_id=row.w.id) }}" data-ds-nav{% if deletable %} data-hold data-hold-from="woActs{{ row.w.id }}" data-hold-title="{{ row.w.name }}"{% endif %}>
   <span class="ui-whist__head">
     <span class="ui-row__title">{{ row.w.name }}</span>
     {% if row.w.record_count %}{{ medal("gold", row.w.record_count, t("1 new record") if row.w.record_count == 1 else t("{n} new records", n=row.w.record_count)) }}{% endif %}
@@ -52,6 +53,7 @@
   </span>
   {% endif %}
 </a>
+{% if deletable %}<div hidden id="woActs{{ row.w.id }}"><form action="{{ url_for('workout_delete', client_id=client.id, workout_id=row.w.id) }}" method="POST" data-ds-confirm="{{ t('Delete this workout from your history?') }}">{{ csrf() }}<button type="submit" data-hold-act="{{ t('Delete workout') }}" data-hold-icon="trash" data-hold-danger></button></form></div>{% endif %}
 {% else %}
 <section class="ui-card">
   <div class="ui-empty">{{ icon("clock") }}<span>{{ t("No workouts yet. Start one from a routine, or start an empty workout.") }}</span></div>

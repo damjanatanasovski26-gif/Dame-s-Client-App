@@ -106,21 +106,21 @@
             {% for row in sec["rows"] %}
               {% if row.dish %}
               {% set d = row.dish %}
-              <div class="ui-row">
-                <button type="button" class="ui-logitem" data-dish-log="{{ d.group }}" aria-label="{{ t('Details') }}: {{ d.name }}">
+              <div class="ui-row" data-hold>
+                <button type="button" class="ui-logitem" data-dish-log="{{ d.group }}" aria-label="{{ t('Details') }}: {{ d.name }}" data-hold-act="{{ t('Edit ingredients') }}" data-hold-icon="edit">
                   <span class="ui-dishmark" aria-hidden="true">{{ icon("dish", 16) }}</span>
                   <span class="ui-row__main"><span class="ui-row__title">{{ d.name }}</span><span class="ui-row__sub">{{ t("1 ingredient") if d.logs|length == 1 else t("{n} ingredients", n=d.logs|length) }}</span></span>
                   <span class="num" style="font-size:16px">{{ d.calories|round|int }} kcal</span>
                 </button>
                 <form action="{{ url_for('delete_logged_dish', client_id=client.id, group=d.group) }}" method="POST" data-ds-confirm="{{ t('Remove this dish from the diary?') }}">
                   {{ csrf() }}
-                  <button type="submit" class="ui-meal__del" aria-label="{{ t('Delete') }}">{{ icon("close", 16) }}</button>
+                  <button type="submit" class="ui-meal__del" aria-label="{{ t('Delete') }}" data-hold-act="{{ t('Remove from diary') }}" data-hold-icon="trash" data-hold-danger>{{ icon("close", 16) }}</button>
                 </form>
               </div>
               {% else %}
               {% set item = row.log %}
-              <div class="ui-row">
-                <button type="button" class="ui-logitem" data-log-detail
+              <div class="ui-row" data-hold>
+                <button type="button" class="ui-logitem" data-log-detail data-hold-act="{{ t('Edit amount or meal') }}" data-hold-icon="edit"
                   data-meal="{{ meal_key }}" data-name="{{ item.display_name }}" data-grams="{{ item.quantity_grams or '' }}" data-qty="{{ item.quantity_label }}"
                   data-kcal="{{ item.calories }}" data-protein="{{ item.protein }}" data-carbs="{{ item.carbs }}" data-fat="{{ item.fat }}"
                   data-note="{{ item.note or '' }}" data-log-id="{{ item.id }}" data-amount="{{ item.entered_amount }}" data-unit-kind="{{ item.unit_kind }}"
@@ -134,7 +134,7 @@
                 </button>
                 <form action="{{ url_for('delete_food_log_entry', client_id=client.id, log_id=item.id) }}" method="POST" data-ds-confirm="{{ t('Remove this food from the diary?') }}">
                   {{ csrf() }}
-                  <button type="submit" class="ui-meal__del" aria-label="{{ t('Delete') }}">{{ icon("close", 16) }}</button>
+                  <button type="submit" class="ui-meal__del" aria-label="{{ t('Delete') }}" data-hold-act="{{ t('Remove from diary') }}" data-hold-icon="trash" data-hold-danger>{{ icon("close", 16) }}</button>
                 </form>
               </div>
               {% endif %}
@@ -223,7 +223,7 @@
         {% set usage = food_usage_stats.get(food.id, {}) %}
         {% set mine = food.client_id is not none and food.client_id == client.id %}
         {% set can_edit_food = is_admin or mine %}
-        <div class="ui-row" data-food
+        <div class="ui-row" data-food data-hold
           data-id="{{ food.id }}" data-name="{{ food.name }}{% if food.display_brand %} - {{ food.display_brand }}{% endif %}"
           data-custom="{{ 1 if mine else 0 }}" data-frequency="{{ usage.get('count', 0) }}" data-recent="{{ usage.get('last_used', '') }}"
           data-search="{{ (food.name ~ ' ' ~ (food.display_brand or ''))|lower }}"
@@ -231,7 +231,7 @@
           data-kcal="{{ food.calories_per_100g }}" data-protein="{{ food.protein_per_100g }}" data-carbs="{{ food.carbs_per_100g }}" data-fat="{{ food.fat_per_100g }}"
           data-basis="{{ food.nutrition_basis }}" data-has-serving="{{ 1 if food.has_serving else 0 }}"
           data-serving-label="{{ food.serving_display if food.has_serving else '' }}" data-serving-key="{{ (food.serving_label or '') if food.has_serving else '' }}" data-serving-grams="{{ food.serving_grams or '' }}">
-          <button type="button" class="ui-foodpick" data-food-pick>
+          <button type="button" class="ui-foodpick" data-food-pick data-hold-act="{{ t('Add') }}" data-hold-icon="plus">
             <span class="ui-row__main">
               <span class="ui-row__title">{{ food.name }}{% if food.display_brand %}<span class="ui-muted">, {{ food.display_brand }}</span>{% endif %}</span>
               <span class="ui-row__sub">{{ food.calories_per_100g|round|int }} kcal · P {{ food.protein_per_100g|round(1) }} · C {{ food.carbs_per_100g|round(1) }} · F {{ food.fat_per_100g|round(1) }} / {{ food.basis_display }}</span>
@@ -239,7 +239,7 @@
             {% if mine %}<span class="ui-pill ui-pill--plain">{{ t("Mine") }}</span>{% endif %}
           </button>
           {% if can_edit_food %}
-            <button type="button" class="ui-meal__del" data-food-edit aria-label="{{ t('Edit food') }}: {{ food.name }}">{{ icon("edit", 16) }}</button>
+            <button type="button" class="ui-meal__del" data-food-edit aria-label="{{ t('Edit food') }}: {{ food.name }}" data-hold-act="{{ t('Edit food') }}" data-hold-icon="edit">{{ icon("edit", 16) }}</button>
           {% endif %}
         </div>
       {% endfor %}
@@ -549,6 +549,7 @@
       "remove": t("Remove this food from the diary?"),
       "remove_dish": t("Remove this dish from the diary?"),
       "delete": t("Delete"),
+      "hold_edit": t("Edit amount or meal"), "hold_edit_dish": t("Edit ingredients"), "hold_remove": t("Remove from diary"),
       "of": t("of {n}"),
       "protein": t("Protein"), "carbs": t("Carbs"), "fat": t("Fat"),
       "scanning": t("Reading the label…"),
@@ -684,10 +685,12 @@
         (meal ? meal.items : []).forEach(function (item) {
           const row = document.createElement("div");
           row.className = "ui-row";
+          row.setAttribute("data-hold", "");  // hold for its actions (ds-components.js)
           if (item.dish) { list.appendChild(dishRow(row, item)); return; }
           const detail = document.createElement("button");
           detail.type = "button"; detail.className = "ui-logitem";
           detail.setAttribute("data-log-detail", "");
+          detail.setAttribute("data-hold-act", T.hold_edit); detail.setAttribute("data-hold-icon", "edit");
           detail.setAttribute("aria-label", T.details + ": " + item.food_name);
           Object.assign(detail.dataset, {
             meal: card.dataset.mealSection, name: item.food_name, grams: item.quantity_grams || "", qty: item.quantity_label,
@@ -711,12 +714,17 @@
           form.setAttribute("data-ds-confirm", T.remove);
           const tok = document.createElement("input"); tok.type = "hidden"; tok.name = "csrf_token"; tok.value = csrfToken;
           const btn = document.createElement("button"); btn.type = "submit"; btn.className = "ui-meal__del"; btn.setAttribute("aria-label", T.delete);
+      holdRemove(btn);
           btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
           form.append(tok, btn);
           row.append(detail, form);
           list.appendChild(row);
         });
       });
+    }
+
+    function holdRemove(btn) {
+      btn.setAttribute("data-hold-act", T.hold_remove); btn.setAttribute("data-hold-icon", "trash"); btn.setAttribute("data-hold-danger", "");
     }
 
     // A logged dish in the diary: one row; its ingredients are kept for the dish sheet.
@@ -726,6 +734,7 @@
       const detail = document.createElement("button");
       detail.type = "button"; detail.className = "ui-logitem";
       detail.dataset.dishLog = item.dish.group;
+      detail.setAttribute("data-hold-act", T.hold_edit_dish); detail.setAttribute("data-hold-icon", "edit");
       detail.setAttribute("aria-label", T.details + ": " + item.food_name);
       const mark = document.createElement("span"); mark.className = "ui-dishmark"; mark.setAttribute("aria-hidden", "true");
       mark.innerHTML = document.getElementById("dishIconTpl").innerHTML;
@@ -740,6 +749,7 @@
       form.setAttribute("data-ds-confirm", T.remove_dish);
       const tok = document.createElement("input"); tok.type = "hidden"; tok.name = "csrf_token"; tok.value = csrfToken;
       const btn = document.createElement("button"); btn.type = "submit"; btn.className = "ui-meal__del"; btn.setAttribute("aria-label", T.delete);
+      holdRemove(btn);
       btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
       form.append(tok, btn);
       row.append(detail, form);
@@ -1538,7 +1548,7 @@
       "empty": t("No dishes yet. Make one from the foods you eat together."),
       "empty_search": t("No dish matches your search."),
       "pick_title": t("Add ingredient"), "add_food": t("Add food"),
-      "dish": t("Dish"),
+      "dish": t("Dish"), "hold_log": t("Add to diary"), "delete_dish": t("Delete dish"),
     }|tojson }};
     let dishLib = JSON.parse(document.getElementById("nutriDishes").textContent || "[]");
     const dishItemsBox = document.getElementById("dishItems");
@@ -1742,6 +1752,27 @@
       const saved = dishLib.find(function (d) { return d.id === dish.id; });
       if (saved) openDish("edit", saved);
     });
+    // Hidden controls a held dish row offers (ds-components.js): edit and delete the saved dish.
+    function holdDishActions(row, d, beforeEdit) {
+      const edit = node("button");
+      edit.type = "button"; edit.hidden = true;
+      edit.setAttribute("data-hold-act", DT.edit_title); edit.setAttribute("data-hold-icon", "edit");
+      edit.addEventListener("click", function () { beforeEdit(); openDish("edit", d); });
+      const del = node("button");
+      del.type = "button"; del.hidden = true;
+      del.setAttribute("data-hold-act", DT.delete_dish); del.setAttribute("data-hold-icon", "trash"); del.setAttribute("data-hold-danger", "");
+      del.addEventListener("click", function () {
+        dsShowConfirm(DT.delete_q.replace("{name}", d.name), function () {
+          postDish(dishUrls.del.replace("999999999", d.id), {}, del).then(function (data) {
+            setDishes(data.dishes);
+            if (document.getElementById("dishListSheet").classList.contains("is-open")) drawDishList();
+            toast(data.message);
+          }).catch(function (err) { toast(err.message); });
+        });
+      });
+      row.setAttribute("data-hold", "");
+      row.append(edit, del);
+    }
     document.getElementById("dishDelete").addEventListener("click", function () {
       const button = this, id = dish.id;
       dsShowConfirm(DT.delete_q.replace("{name}", dish.name), function () {
@@ -1792,7 +1823,9 @@
                     node("span", "ui-row__sub", DT.dish + " · " + countText(d.items.length) + " · " + fmtInt(d.calories) + " kcal"));
         pick.append(mark, main);
         pick.addEventListener("click", function () { close("foodPickSheet"); openDish("log", d); });
+        pick.setAttribute("data-hold-act", DT.hold_log); pick.setAttribute("data-hold-icon", "plus");
         row.appendChild(pick);
+        holdDishActions(row, d, function () { close("foodPickSheet"); });
         return row;
       });
       if (pickSheet.classList.contains("is-open")) filter();
@@ -1811,12 +1844,16 @@
                     node("span", "ui-row__sub", countText(d.items.length) + " · " + fmtInt(d.calories) + " kcal · P " + r1(d.protein) + " · C " + r1(d.carbs) + " · F " + r1(d.fat)));
         pick.appendChild(main);
         pick.addEventListener("click", function () { close("dishListSheet"); openDish("log", d); });
+        pick.setAttribute("data-hold-act", DT.hold_log); pick.setAttribute("data-hold-icon", "plus");
         const edit = node("button", "ui-meal__del");
         edit.type = "button";
         edit.setAttribute("aria-label", DT.edit_title + ": " + d.name);
         edit.innerHTML = document.getElementById("dishEditIconTpl").innerHTML;
         edit.addEventListener("click", function () { close("dishListSheet"); openDish("edit", d); });
+        edit.setAttribute("data-hold-act", DT.edit_title); edit.setAttribute("data-hold-icon", "edit");
         row.append(pick, edit);
+        holdDishActions(row, d, function () { close("dishListSheet"); });
+        row.querySelector("[hidden][data-hold-icon='edit']").remove();  // the visible pencil does that here
         box.appendChild(row);
       });
       document.getElementById("dishListEmpty").hidden = shown.length > 0;

@@ -285,9 +285,9 @@ def train_library(client_id):
         view=view,
         title_text=library_title(client),
         coach_viewing_client=is_admin() and not is_personal(client),
-        programs=[{"p": p, "count": counts.get(p.id, 0)} for p in programs],
+        programs=[{"p": p, "count": counts.get(p.id, 0), "editable": can_edit(p)} for p in programs],
         routines=[{"r": r, "count": len(r.items or []), "program": names.get(r.program_id),
-                   "initials": initials(r.name), "color": tile_color(r.id)} for r in routines],
+                   "initials": initials(r.name), "color": tile_color(r.id), "editable": can_edit(r)} for r in routines],
         active=active_workout(client.id),
         msg=request.args.get("msg"), err=request.args.get("err"),
     )
@@ -491,7 +491,7 @@ def train_routine_delete(client_id, routine_id):
     program_id = routine.program_id
     db.session.delete(routine)
     db.session.commit()
-    if program_id:
+    if program_id and request.form.get("back") != "routines":
         return redirect(url_for("train_program", client_id=client.id, program_id=program_id, msg=t("Routine deleted.")))
     return redirect(url_for("train_library", client_id=client.id, view="routines", msg=t("Routine deleted.")))
 

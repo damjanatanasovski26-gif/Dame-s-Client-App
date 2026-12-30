@@ -53,8 +53,8 @@
 
 {# One routine in a list: colour tile with its initials, name, how many exercises, and a play
    button that starts it (a form: starting writes, so it is never a plain link). #}
-{% macro routine_row(client, row, sub=None, play=True) -%}
-<div class="ui-row ui-tilerow ui-tilerow--play">
+{% macro routine_row(client, row, sub=None, play=True, back=None) -%}
+<div class="ui-row ui-tilerow ui-tilerow--play" data-hold>
   <a class="ui-tilerow__link" href="{{ url_for('train_routine', client_id=client.id, routine_id=row.r.id) }}" data-ds-nav>
     {{ tile(row.initials, row.color) }}
     <span class="ui-row__main">
@@ -63,6 +63,19 @@
     </span>
   </a>
   {% if play and row.count %}{{ start_button(client, row.r, small=True) }}{% endif %}
+  {# Hold the row for these (ds-components.js). #}
+  <div hidden>
+    {% if row.editable %}<a href="{{ url_for('train_routine_edit', client_id=client.id, routine_id=row.r.id) }}" data-ds-nav data-hold-act="{{ t('Edit routine') }}" data-hold-icon="edit"></a>{% endif %}
+    <form action="{{ url_for('train_routine_duplicate', client_id=client.id, routine_id=row.r.id) }}" method="POST">
+      {{ csrf() }}<button type="submit" data-hold-act="{{ t('Duplicate') }}" data-hold-icon="copy"></button>
+    </form>
+    {% if row.editable %}
+    <form action="{{ url_for('train_routine_delete', client_id=client.id, routine_id=row.r.id) }}" method="POST" data-ds-confirm="{{ t('Delete {name}?', name=row.r.name) }}">
+      {{ csrf() }}{% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}
+      <button type="submit" data-hold-act="{{ t('Delete routine') }}" data-hold-icon="trash" data-hold-danger></button>
+    </form>
+    {% endif %}
+  </div>
 </div>
 {%- endmacro %}
 
@@ -70,7 +83,7 @@
 <form class="ui-startform" action="{{ url_for('workout_start', client_id=client.id) }}" method="POST">
   {{ csrf() }}{% if routine %}<input type="hidden" name="routine_id" value="{{ routine.id }}">{% endif %}
   {% if small %}
-  <button type="submit" class="ui-playbtn" aria-label="{{ t('Start {name}', name=routine.name) }}">{{ icon("play", 18) }}</button>
+  <button type="submit" class="ui-playbtn" aria-label="{{ t('Start {name}', name=routine.name) }}" data-hold-act="{{ t('Start workout') }}" data-hold-icon="play">{{ icon("play", 18) }}</button>
   {% else %}
   <button type="submit" class="ui-btn ui-btn--primary ui-btn--block">{{ icon("play") }}{{ label or t("Start workout") }}</button>
   {% endif %}

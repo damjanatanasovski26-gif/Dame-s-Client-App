@@ -320,3 +320,111 @@ window.addEventListener("popstate", function () {
 });
 
 dsSyncHistory(window.location.href);
+
+/* ==========================================================================
+   Hold for actions: hold an item marked [data-hold] for about half a second (or right-click
+   it) and its actions open in a sheet. The actions are the item's own controls: elements with
+   [data-hold-act="Label"] inside it, and the items of a ··· menu (.ui-menu__item) inside it.
+   An action runs by clicking the control it came from, so confirms and handlers stay the same.
+   Optional: data-hold-icon="trash" (an icon from #dsHoldIcons), data-hold-danger, and on the
+   item data-hold-title (else its .ui-row__title) and data-hold-from (see actionsOf).
+   ========================================================================== */
+(function () {
+  const HOLD_MS = 480;
+  // swallow: the finger that held is still down; the click its release makes is not a tap.
+  let timer = 0, startX = 0, startY = 0, holder = null, firedAt = 0, swallow = false;
+
+  function actionsOf(item) {
+    const own = Array.from(item.querySelectorAll("[data-hold-act], .ui-menu__item")).filter(function (src) {
+      return src.closest("[data-hold]") === item;
+    });
+    // A link can't hold forms, so its actions can live in a hidden block: data-hold-from="id".
+    const from = item.getAttribute("data-hold-from") && document.getElementById(item.getAttribute("data-hold-from"));
+    const more = from ? Array.from(from.querySelectorAll("[data-hold-act], .ui-menu__item")) : [];
+    return own.concat(more).filter(function (src) { return !src.disabled && src.getAttribute("aria-disabled") !== "true"; });
+  }
+  function iconFor(src) {
+    const name = src.getAttribute("data-hold-icon");
+    const bank = name && document.querySelector('#dsHoldIcons [data-icon="' + name + '"] svg');
+    const svg = bank || src.querySelector("svg");
+    return svg ? svg.cloneNode(true) : null;
+  }
+  function labelFor(src) {
+    return src.getAttribute("data-hold-act") || (src.textContent || "").trim() || src.getAttribute("aria-label") || "";
+  }
+  function openFor(item) {
+    const sheet = document.getElementById("dsHoldSheet");
+    const actions = actionsOf(item);
+    if (!sheet || !actions.length) return false;
+    const titleEl = item.querySelector(".ui-row__title");
+    document.getElementById("dsHoldTitle").textContent =
+      item.getAttribute("data-hold-title") || (titleEl ? titleEl.textContent.trim() : "");
+    const list = document.getElementById("dsHoldList");
+    list.textContent = "";
+    actions.forEach(function (src) {
+      const b = document.createElement("button");
+      b.type = "button";
+      const danger = src.hasAttribute("data-hold-danger") || src.classList.contains("ui-menu__item--danger");
+      b.className = "ui-holdsheet__item" + (danger ? " is-danger" : "");
+      const ic = iconFor(src);
+      if (ic) b.appendChild(ic);
+      const span = document.createElement("span");
+      span.textContent = labelFor(src);
+      b.appendChild(span);
+      b.addEventListener("click", function () {
+        sheet.classList.remove("is-open");
+        const menu = src.closest("details.ui-menu");
+        if (menu) menu.open = false;
+        src.click();
+      });
+      list.appendChild(b);
+    });
+    if (navigator.vibrate) { try { navigator.vibrate(15); } catch (e) {} }
+    firedAt = Date.now();
+    swallow = true;
+    sheet.classList.add("is-open");
+    return true;
+  }
+  function cancel() {
+    clearTimeout(timer);
+    if (holder) holder.classList.remove("is-holding");
+    holder = null;
+  }
+
+  document.addEventListener("pointerdown", function (e) {
+    cancel();
+    swallow = false;
+    if (e.button !== 0) return;
+    const item = e.target.closest("[data-hold]");
+    if (!item || e.target.closest("input, textarea, select, [contenteditable], summary, .ui-menu__panel")) return;
+    if (!actionsOf(item).length) return;
+    holder = item; startX = e.clientX; startY = e.clientY;
+    item.classList.add("is-holding");
+    timer = setTimeout(function () {
+      const target = holder;
+      cancel();
+      if (target) openFor(target);
+    }, HOLD_MS);
+  });
+  document.addEventListener("pointermove", function (e) {
+    if (holder && (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10)) cancel();
+  });
+  ["pointerup", "pointercancel"].forEach(function (name) { document.addEventListener(name, cancel); });
+  window.addEventListener("scroll", cancel, true);
+  // Right-click on a computer; on Android a long press also fires this, maybe before the timer.
+  document.addEventListener("contextmenu", function (e) {
+    const item = e.target.closest("[data-hold]");
+    if (!item || e.target.closest("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    if (Date.now() - firedAt < 800) return;
+    cancel();
+    openFor(item);
+  });
+  // The release that ends a hold must not open the item, or press an action under the finger.
+  document.addEventListener("click", function (e) {
+    if (!swallow) return;
+    swallow = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+})();

@@ -21,7 +21,7 @@
       <span class="ui-row__main"><span class="ui-row__title">{{ t("Create program") }}</span></span>
     </button>
     {% for row in programs %}
-    <a class="ui-row ui-tilerow" href="{{ url_for('train_program', client_id=client.id, program_id=row.p.id) }}" data-ds-nav>
+    <a class="ui-row ui-tilerow" href="{{ url_for('train_program', client_id=client.id, program_id=row.p.id) }}" data-ds-nav{% if row.editable %} data-hold data-hold-from="progActs{{ row.p.id }}"{% endif %}>
       {{ tile(icon_name="program") }}
       <span class="ui-row__main">
         <span class="ui-row__title">{{ row.p.name }}</span>
@@ -31,6 +31,16 @@
     </a>
     {% endfor %}
   </div>
+  {# Held program rows show these (ds-components.js). #}
+  {% for row in programs if row.editable %}
+  <div hidden id="progActs{{ row.p.id }}">
+    <a href="{{ url_for('train_program', client_id=client.id, program_id=row.p.id, rename=1) }}" data-ds-nav data-hold-act="{{ t('Rename') }}" data-hold-icon="edit"></a>
+    <form action="{{ url_for('train_program_delete', client_id=client.id, program_id=row.p.id) }}" method="POST"
+          data-ds-confirm="{{ t('Delete {name} and its {n} routines?', name=row.p.name, n=row.count) if row.count else t('Delete {name}?', name=row.p.name) }}">
+      {{ csrf() }}<button type="submit" data-hold-act="{{ t('Delete program') }}" data-hold-icon="trash" data-hold-danger></button>
+    </form>
+  </div>
+  {% endfor %}
   {% if not programs %}<p class="ui-muted ui-small">{{ t("A program groups routines, for example a 4-day split.") }}</p>{% endif %}
 </section>
 {% else %}
@@ -40,7 +50,7 @@
       {{ tile(icon_name="plus") }}
       <span class="ui-row__main"><span class="ui-row__title">{{ t("Create routine") }}</span></span>
     </a>
-    {% for row in routines %}{{ routine_row(client, row, sub=row.program) }}{% endfor %}
+    {% for row in routines %}{{ routine_row(client, row, sub=row.program, back="routines") }}{% endfor %}
   </div>
   {% if not routines %}<p class="ui-muted ui-small">{{ t("A routine is one workout: its exercises, sets, kg and reps.") }}</p>{% endif %}
 </section>

@@ -1167,4 +1167,10 @@ PT = {
     "1 saved": "1 salvo",
     "{n} saved": "{n} salvos",
     "Dish": "Prato",
+
+    # Hold for actions
+    "Edit amount or meal": "Editar quantidade ou refeição",
+    "Edit ingredients": "Editar ingredientes",
+    "Machine taken? Hold an exercise to swap it, move it or remove it.": "Máquina ocupada? Segure um exercício para trocá-lo, movê-lo ou removê-lo.",
+    "Remove from diary": "Remover do diário",
 }

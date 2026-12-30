@@ -1281,3 +1281,24 @@ body.ui.ui-page--stickytop .ui-wstats { position: static; box-shadow: none; }
 .ui-dishitem__amt { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 8px; }
 .ui-dish__delete { color: var(--bad); align-self: center; }
 .ui-dish > .ui-btn--quiet { align-self: center; }
+
+/* ---------- Hold for actions (ds-components.js) ---------- */
+[data-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+[data-hold] input, [data-hold] textarea { -webkit-user-select: text; user-select: text; }
+[data-hold] img { -webkit-user-drag: none; pointer-events: none; }
+[data-hold] { transition: transform 420ms var(--ease), background-color 200ms ease; }
+[data-hold].is-holding { transform: scale(.975); background-color: var(--khaki-tint); }
+.ui-holdsheet { z-index: 1003; }  /* over any sheet the held item is in */
+.ui-holdsheet .ui-sheet { gap: 12px; }
+.ui-holdsheet__title { font-weight: 800; font-size: 17px; text-align: center; overflow-wrap: anywhere; padding: 0 8px; }
+.ui-holdsheet__title:empty { display: none; }
+.ui-holdsheet__list { display: flex; flex-direction: column; background: var(--khaki-tint); border-radius: var(--r-lg); overflow: hidden; }
+.ui-holdsheet__item {
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 12px 18px;
+  border: 0; background: transparent; font: inherit; font-weight: 700; font-size: 16px; color: var(--ink);
+  text-align: left; cursor: pointer;
+}
+.ui-holdsheet__item + .ui-holdsheet__item { border-top: 1px solid var(--line); }
+.ui-holdsheet__item:active { background: var(--line); }
+.ui-holdsheet__item svg { width: 20px; height: 20px; flex: none; color: var(--muted); }
+.ui-holdsheet__item.is-danger, .ui-holdsheet__item.is-danger svg { color: var(--bad); }

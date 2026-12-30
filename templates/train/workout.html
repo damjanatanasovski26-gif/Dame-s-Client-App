@@ -19,7 +19,7 @@
 </section>
 
 <div id="woList" class="ui-rxlist"></div>
-<p class="ui-muted ui-small ui-whint" id="woHint">{{ t("Machine taken? Hold an exercise to swap it for another.") }}</p>
+<p class="ui-muted ui-small ui-whint" id="woHint">{{ t("Machine taken? Hold an exercise to swap it, move it or remove it.") }}</p>
 <div class="ui-empty" id="woEmpty" hidden>{{ icon("strength") }}<span>{{ t("Add an exercise to get going.") }}</span></div>
 <button type="button" class="ui-btn ui-btn--primary ui-btn--block" id="woAdd">{{ icon("plus") }}{{ t("Add exercise") }}</button>
 <form action="{{ url_for('workout_discard', client_id=client.id, workout_id=workout.id) }}" method="POST" data-ds-confirm="{{ t('Discard this workout? Nothing from it will be saved.') }}">
@@ -334,7 +334,7 @@
       });
       menu.append(summary, panel);
       head.append(ic, title, menu);
-      holdToReplace(head, i);
+      head.setAttribute("data-hold", "");  // hold it for the menu (ds-components.js): Replace is first
 
       const note = el("input", "ui-rx__note");
       note.value = item.note; note.placeholder = T.note; note.maxLength = 300; note.setAttribute("aria-label", T.note);
@@ -380,27 +380,6 @@
     }
 
     // ----- Replacing an exercise (the machine is taken): hold it, or use its menu -----
-    function holdToReplace(target, i) {
-      let timer = 0, sx = 0, sy = 0, fired = false;
-      target.addEventListener("pointerdown", function (e) {
-        if (e.target.closest(".ui-menu")) return;
-        fired = false; sx = e.clientX; sy = e.clientY;
-        clearTimeout(timer);
-        target.classList.add("is-holding");
-        timer = setTimeout(function () {
-          fired = true;
-          target.classList.remove("is-holding");
-          if (navigator.vibrate) navigator.vibrate(20);
-          askReplace(i);
-        }, 550);
-      });
-      function cancel() { clearTimeout(timer); target.classList.remove("is-holding"); }
-      target.addEventListener("pointermove", function (e) { if (Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10) cancel(); });
-      ["pointerup", "pointercancel", "pointerleave"].forEach(function (ev) { target.addEventListener(ev, cancel); });
-      target.addEventListener("contextmenu", function (e) { e.preventDefault(); });
-      // The tap that ends a hold must not also open the exercise.
-      target.addEventListener("click", function (e) { if (fired) { e.preventDefault(); e.stopPropagation(); fired = false; } }, true);
-    }
     function askReplace(i) {
       const ex = catalog[state.items[i].id];
       picker.pickOne({ title: T.replace_title.replace("{name}", ex.name), muscle: ex.primary[0] || "",
