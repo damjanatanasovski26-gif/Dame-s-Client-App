@@ -2379,7 +2379,19 @@ class TrainerAppTests(unittest.TestCase):
         self.assertEqual(again.headers["Location"], location)
         self.assertEqual(self.client.get("/exercise-data/clips/../../secret.bin").status_code, 404)
 
+        # Pages ask under a tag of the bucket settings, so new settings mean new addresses and
+        # no phone follows a redirect it kept from settings that were wrong.
+        storage = app.config["EXERCISE_STORAGE"]
+        tagged = self.client.get(f"/exercise-data/v/{storage.tag}/clips/barbell-bench-press-female.bin", follow_redirects=False)
+        self.assertEqual(tagged.headers["Location"], location)
+        self.assertEqual(self.client.get(f"/exercise-data/v/{storage.tag}/../secret.bin").status_code, 404)
+        other = exercise_library.ExerciseStorage(s3=dict(settings, key="other-key"))
+        self.assertNotEqual(other.tag, storage.tag)
+
         page = self.client.get("/exercises/barbell-bench-press")
+        self.assertIn(f'/exercise-data/v/{storage.tag}/', page.data.decode())
+        # The connection check is the coach's alone.
+        self.assertEqual(self.client.get("/exercises/connection-check").status_code, 404)
         csp = page.headers.get("Content-Security-Policy", "")
         self.assertIn("connect-src 'self' https://exercise-data-abc.t3.storageapi.dev", csp)
         self.assertIn("img-src 'self' data: https://exercise-data-abc.t3.storageapi.dev", csp)
@@ -2406,6 +2418,26 @@ class TrainerAppTests(unittest.TestCase):
         self.assertEqual(exercise_library.missing_s3_settings({
             "BUCKET": "b", "ENDPOINT": "e", "EXERCISE_S3_ACCESS_KEY_ID": "k", "SECRET_ACCESS_KEY": "s"}),
             ["EXERCISE_S3_ACCESS_KEY_ID + EXERCISE_S3_SECRET_ACCESS_KEY (same pair)"])
+
+    def test_connection_check_explains_bucket_errors(self):
+        from urllib.error import HTTPError as Err
+        settings = exercise_library.s3_settings({"BUCKET": "b-1", "ENDPOINT": "t3.storageapi.dev",
+                                                 "ACCESS_KEY_ID": "AKIDEXAMPLE", "SECRET_ACCESS_KEY": "s3cret"})
+        storage = exercise_library.ExerciseStorage(s3=settings)
+        body = b"<Error><Code>SignatureDoesNotMatch</Code></Error>"
+        with patch("urllib.request.urlopen", side_effect=Err("u", 403, "Forbidden", {}, BytesIO(body))):
+            result = storage.check()
+        self.assertEqual((result["ok"], result["status"], result["code"]), (False, 403, "SignatureDoesNotMatch"))
+        self.assertEqual(result["key_start"], "AKID")
+        self.assertNotIn("s3cret", repr(result))
+
+        self._with_storage(storage)
+        self._create_user("coach", "pass123", role="admin")
+        self._login("coach", "pass123")
+        with patch("urllib.request.urlopen", side_effect=Err("u", 403, "Forbidden", {}, BytesIO(body))):
+            page = self.client.get("/exercises/connection-check").data.decode()
+        self.assertIn("The secret key doesn", page)
+        self.assertNotIn("s3cret", page)
 
     def test_every_exercise_has_a_picture(self):
         folder = os.path.join(app_module.app.static_folder, "images", "exercises")

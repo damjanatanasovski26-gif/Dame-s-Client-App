@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "ui.html" import icon, top, button %}
+{% set title = t("3D connection check") %}
+
+{% block content %}
+{{ top(title, eyebrow=t("Only you see this"), back_href=url_for('exercise_library_page')) }}
+
+{% set r = result %}
+<section class="ui-card ui-excheck {{ 'is-ok' if r.ok else 'is-bad' }}" role="status">
+  <div class="ui-excheck__head">
+    {{ icon("check" if r.ok else "alert", 22) }}
+    <span class="ui-card__title">
+      {% if r.ok %}{{ t("The app can read the 3D files from the bucket.") }}
+      {% elif r.problem == "not_set_up" %}{{ t("The bucket isn't set up on the server.") }}
+      {% else %}{{ t("The app can't read the 3D files from the bucket.") }}{% endif %}
+    </span>
+  </div>
+
+  <p class="ui-excheck__fix">
+  {% if r.ok %}
+    {{ t("If a 3D model still doesn't load on a phone, close the app fully and open it again, or reload the page, so it stops using an old copy.") }}
+  {% elif r.problem == "not_set_up" %}
+    {{ t("The app can't find these Railway variables:") }} {% for name in r.missing %}<code>{{ name }}</code>{{ ", " if not loop.last }}{% endfor %}
+  {% elif r.problem == "sign" %}
+    {{ t("The bucket name isn't valid. Set EXERCISE_S3_BUCKET to the bucket's name from its Credentials tab (lowercase letters, digits and dashes), not the name shown on the canvas.") }}
+  {% elif r.problem == "network" %}
+    {{ t("The server couldn't reach the bucket's address. Check EXERCISE_S3_ENDPOINT: it should be the endpoint from the bucket's Credentials tab.") }}
+  {% elif r.code == "SignatureDoesNotMatch" %}
+    {{ t("The secret key doesn't belong to the access key. Copy both keys again from the same row of the bucket's Credentials tab (the read-only pair) into EXERCISE_S3_ACCESS_KEY_ID and EXERCISE_S3_SECRET_ACCESS_KEY, then deploy.") }}
+  {% elif r.code == "InvalidAccessKeyId" %}
+    {{ t("The bucket doesn't know this access key. It may be a key that was regenerated. Copy the current read-only access key and secret from the bucket's Credentials tab, then deploy.") }}
+  {% elif r.code == "NoSuchBucket" %}
+    {{ t("There's no bucket with this name. Set EXERCISE_S3_BUCKET to the bucket's name from its Credentials tab.") }}
+  {% elif r.code == "NoSuchKey" %}
+    {{ t("The bucket works, but the 3D files aren't in it. Upload them with scripts/upload_exercise_data.py.") }}
+  {% elif r.code == "AccessDenied" %}
+    {{ t("This key isn't allowed to read the bucket. Use the bucket's read-only or full-access keys.") }}
+  {% else %}
+    {{ t("The bucket answered with an error. Check the five bucket variables, then deploy.") }}
+  {% endif %}
+  </p>
+</section>
+
+{% if r.problem != "not_set_up" %}
+<section class="ui-card">
+  <span class="ui-card__title">{{ t("What the server is using") }}</span>
+  <div class="ui-rows ui-excheck__facts">
+    <div class="ui-row"><span class="ui-row__main"><span class="ui-row__sub">EXERCISE_S3_BUCKET</span><span class="ui-row__title"><code>{{ r.bucket }}</code></span></span></div>
+    <div class="ui-row"><span class="ui-row__main"><span class="ui-row__sub">EXERCISE_S3_ENDPOINT</span><span class="ui-row__title"><code>{{ r.endpoint }}</code></span></span></div>
+    <div class="ui-row"><span class="ui-row__main"><span class="ui-row__sub">EXERCISE_S3_REGION</span><span class="ui-row__title"><code>{{ r.region }}</code></span></span></div>
+    <div class="ui-row"><span class="ui-row__main"><span class="ui-row__sub">{{ t("Access key") }}</span><span class="ui-row__title"><code>{{ r.key_from }}</code> · {{ t("starts with {start}", start=r.key_start) }}</span></span></div>
+    {% if r.host %}<div class="ui-row"><span class="ui-row__main"><span class="ui-row__sub">{{ t("Files come from") }}</span><span class="ui-row__title"><code>{{ r.host }}</code></span></span></div>{% endif %}
+    {% if r.status or r.code or r.detail %}<div class="ui-row"><span class="ui-row__main"><span class="ui-row__sub">{{ t("Bucket's answer") }}</span><span class="ui-row__title"><code>{{ r.status or "" }} {{ r.code or "" }} {{ r.detail or "" }}</code></span></span></div>{% endif %}
+  </div>
+  <p class="ui-muted ui-small">{{ t("Secret keys are never shown.") }}</p>
+</section>
+{% endif %}
+
+{{ button(t("Check again"), href=url_for('exercise_connection_check'), variant="secondary", block=True, nav=True) }}
+{% endblock %}

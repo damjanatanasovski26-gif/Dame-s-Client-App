@@ -1,4 +1,4 @@
-const CACHE_NAME = "trainer-app-v54";
+const CACHE_NAME = "trainer-app-v55";
 // 3D exercise files (TalkToFit): kept across app updates, since they never change under one
 // address. A new data version gets a new address (EXERCISE_S3_PREFIX) and a new cache name.
 const EXERCISE_CACHE = "exercise-data-v1";
@@ -79,7 +79,10 @@ async function exerciseFile(req) {
   const key = new URL(req.url).pathname;
   const cached = await cache.match(key);
   if (cached) return cached;
-  const res = await fetch(req);
+  let res = await fetch(req);
+  // A redirect the browser remembered can point at a link the bucket no longer accepts:
+  // ask the app for a fresh one before giving up.
+  if (!res.ok) res = await fetch(req, { cache: "reload" });
   if (res.ok && (res.type === "basic" || res.type === "cors")) {
     await cache.put(key, res.clone()).catch(() => {});
     trimExerciseCache(cache);

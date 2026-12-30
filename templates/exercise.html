@@ -21,7 +21,8 @@
     {% if models_ready %}
       <span data-state="loading"><span class="ui-spinner" aria-hidden="true"></span>{{ t("Loading 3D model…") }}</span>
       <span data-state="error" hidden>{{ icon("alert") }}{{ t("Couldn't load the 3D model. Check your connection and try again.") }}
-        <button type="button" class="ui-btn ui-btn--secondary ui-btn--sm" id="exRetry">{{ t("Try again") }}</button></span>
+        <button type="button" class="ui-btn ui-btn--secondary ui-btn--sm" id="exRetry">{{ t("Try again") }}</button>
+        {% if viewer_is_admin %}<a class="ui-viewer__missing" href="{{ url_for('exercise_connection_check') }}" data-ds-nav>{{ t("Check the 3D connection") }}</a>{% endif %}</span>
       <span data-state="nogl" hidden>{{ icon("alert") }}{{ t("This device can't show 3D. Turn on hardware acceleration in the browser, or try another device.") }}</span>
     {% else %}
       <span data-state="off">{{ icon("strength") }}{{ t("3D models aren't set up yet.") }}

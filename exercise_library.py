@@ -12,6 +12,7 @@ Storage is picked from the environment:
 - else none: the library works and the 3D viewer says the models aren't set up.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -138,6 +139,11 @@ def _env(environ, *names):
 
 
 def _key_pair(environ):
+    key, secret, _ = _key_pair_named(environ)
+    return key, secret
+
+
+def _key_pair_named(environ):
     # Railway gives a bucket a full-access pair and a read-only pair. The app only reads,
     # so the read-only pair wins when both are there. A pair is never mixed with another.
     for key_name, secret_name in (
@@ -147,8 +153,8 @@ def _key_pair(environ):
     ):
         key, secret = _env(environ, key_name), _env(environ, secret_name)
         if key and secret:
-            return key, secret
-    return "", ""
+            return key, secret, key_name
+    return "", "", ""
 
 
 def s3_settings(environ=None):
@@ -156,7 +162,7 @@ def s3_settings(environ=None):
     environ = os.environ if environ is None else environ
     bucket = _env(environ, "EXERCISE_S3_BUCKET", "BUCKET")
     endpoint = _env(environ, "EXERCISE_S3_ENDPOINT", "ENDPOINT")
-    key, secret = _key_pair(environ)
+    key, secret, key_name = _key_pair_named(environ)
     if not (bucket and endpoint and key and secret):
         return None
     if "://" not in endpoint:
@@ -168,6 +174,7 @@ def s3_settings(environ=None):
         "region": _env(environ, "EXERCISE_S3_REGION", "REGION") or "auto",
         "key": key,
         "secret": secret,
+        "key_name": key_name,
         "prefix": (_env(environ, "EXERCISE_S3_PREFIX") or "talktofit/v1").strip("/"),
         "style": style if style in ("path", "virtual") else "virtual",
     }
@@ -226,6 +233,15 @@ class ExerciseStorage:
             return "local"
         return None
 
+    @property
+    def tag(self):
+        """Changes whenever the bucket settings change. It goes into the 3D files' addresses, so
+        a phone never follows a redirect it remembered from settings that were wrong."""
+        if not self.s3:
+            return "local"
+        raw = "|".join(self.s3[k] for k in ("bucket", "endpoint", "key", "prefix", "style"))
+        return hashlib.sha256(raw.encode()).hexdigest()[:10]
+
     def object_key(self, path):
         return f"{self.s3['prefix']}/{path}" if self.s3["prefix"] else path
 
@@ -260,6 +276,39 @@ class ExerciseStorage:
                 self._signed.clear()
             self._signed[path] = (url, now + self.REUSE_SECONDS)
         return url
+
+    def check(self, path="skins/male.jpg"):
+        """Fetch one small file the way a phone would, and say what went wrong, if anything.
+
+        Never returns a key or secret: only the bucket, the endpoint, which variable the key
+        came from and the bucket's own error code."""
+        import urllib.error
+        import urllib.request
+        import xml.etree.ElementTree as ET
+
+        if not self.s3:
+            return {"ok": False, "problem": "not_set_up", "missing": missing_s3_settings()}
+        info = {"bucket": self.s3["bucket"], "endpoint": self.s3["endpoint"], "style": self.s3["style"],
+                "prefix": self.s3["prefix"], "key_from": self.s3.get("key_name", ""),
+                "key_start": self.s3["key"][:4], "region": self.s3["region"]}
+        try:
+            url = self.signed_url(path)
+        except Exception as exc:  # a malformed endpoint, for one
+            return dict(info, ok=False, problem="sign", detail=type(exc).__name__)
+        info["host"] = urlsplit(url).netloc
+        req = urllib.request.Request(url, headers={"Range": "bytes=0-0"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return dict(info, ok=True, status=resp.status)
+        except urllib.error.HTTPError as exc:
+            code = ""
+            try:
+                code = ET.fromstring(exc.read() or b"<x/>").findtext("Code") or ""
+            except ET.ParseError:
+                pass
+            return dict(info, ok=False, problem="bucket", status=exc.code, code=code)
+        except Exception as exc:  # DNS, TLS, timeout
+            return dict(info, ok=False, problem="network", detail=type(exc).__name__ + ": " + str(exc)[:120])
 
     def local_file(self, path):
         if not self.local_dir:

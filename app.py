@@ -6453,7 +6453,7 @@ def exercise_detail(exercise_id):
         similar=similar_exercises(exercise),
         models_ready=exercise_storage().mode is not None,
         models_missing=exercise_library.missing_s3_settings() if exercise_storage().mode is None else [],
-        data_base=url_for("exercise_asset", path=""),
+        data_base=url_for("exercise_asset", path="") + f"v/{exercise_storage().tag}/",
         # Only a path on this site ("//x" and "/\\x" would leave it).
         back_href=back if back.startswith("/") and not back.startswith(("//", "/\\")) else url_for("exercise_library_page"),
         tab=request.args.get("tab") if request.args.get("tab") in ("about", "history", "progress", "records") else "about",
@@ -6465,7 +6465,12 @@ def exercise_detail(exercise_id):
 @app.route("/exercise-data/<path:path>")
 @login_required
 def exercise_asset(path):
-    """One 3D file of the viewer: a redirect to the bucket, or the file from a local folder."""
+    """One 3D file of the viewer: a redirect to the bucket, or the file from a local folder.
+
+    Pages ask for /exercise-data/v/<tag>/<file>; the tag only keeps cached redirects apart."""
+    tagged = re.match(r"v/[a-z0-9]{1,16}/(.+)$", path)
+    if tagged:
+        path = tagged.group(1)
     if not exercise_library.asset_path_ok(path):
         abort(404)
     storage = exercise_storage()
@@ -6478,6 +6483,15 @@ def exercise_asset(path):
         abort(404)
     ext = os.path.splitext(path)[1]
     return send_file(full, mimetype=exercise_library.CONTENT_TYPES[ext], max_age=86400, conditional=True)
+
+
+@app.route("/exercises/connection-check")
+@login_required
+def exercise_connection_check():
+    """Coach only: can the app read the 3D files from the bucket, and if not, why."""
+    if not is_admin():
+        abort(404)
+    return render_template("exercise_check.html", nav="train", result=exercise_storage().check())
 
 
 @app.route("/licenses")
