@@ -69,10 +69,18 @@ function dsInitAlerts(root) {
     if (alertEl.dataset.dsAlertArmed) return;
     alertEl.dataset.dsAlertArmed = "1";
     window.setTimeout(function () {
-      alertEl.style.transition = "opacity 220ms ease, transform 220ms ease";
+      // Fade and fold it up together, so the page below slides up instead of leaving an empty gap.
+      alertEl.style.height = alertEl.offsetHeight + "px";
+      alertEl.style.overflow = "hidden";
+      void alertEl.offsetHeight;
+      alertEl.style.transition = "opacity 200ms ease, height 260ms ease, padding 260ms ease, margin 260ms ease";
       alertEl.style.opacity = "0";
-      alertEl.style.transform = "translateY(-6px)";
-      window.setTimeout(function () { alertEl.remove(); }, 240);
+      alertEl.style.height = "0px";
+      alertEl.style.paddingTop = alertEl.style.paddingBottom = "0px";
+      const parent = alertEl.parentElement;
+      const gap = parent ? parseFloat(getComputedStyle(parent).rowGap) || 0 : 0;
+      alertEl.style.marginBottom = -gap + "px";  // fold up the column gap after it too
+      window.setTimeout(function () { alertEl.remove(); }, 280);
     }, 4200);
   });
 }

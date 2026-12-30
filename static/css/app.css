@@ -1240,7 +1240,7 @@ body.ui.ui-page--stickytop .ui-wstats { position: static; box-shadow: none; }
 .ui-milestone__label { font-size: 11.5px; font-weight: 700; line-height: 1.2; color: var(--ink); }
 .ui-milestone.is-locked .ui-milestone__label { color: var(--muted); font-weight: 500; }
 .ui-medalrow__next { display: grid; gap: 6px; margin-top: 6px; }
-.ui-card.ui-statscard { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; text-align: left; }
+.ui-card.ui-statscard { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; text-align: left; padding: 14px 14px 14px 16px; }
 .ui-statscard__nums { display: flex; gap: 16px; flex-wrap: wrap; }
 .ui-statscard__nums b { display: block; font-family: var(--font-display); font-size: 22px; line-height: 1.1; }
 .ui-wdone__newmedals { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
