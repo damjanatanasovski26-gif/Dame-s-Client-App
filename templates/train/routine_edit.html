@@ -29,7 +29,7 @@
 
 <div id="rxList" class="ui-rxlist"></div>
 <div class="ui-empty" id="rxEmpty">{{ icon("strength") }}<span>{{ t("Add exercises to build the routine.") }}</span></div>
-<p class="ui-muted ui-small" id="rxHint" hidden>{{ t("Tap a set number to mark it as a warm-up (W), drop set (D) or set to failure (F).") }}</p>
+<p class="ui-muted ui-small" id="rxHint" hidden>{{ t("Tap a set number to mark it as a warm-up (W), drop set (D) or set to failure (F).") }} {{ t("Hold an exercise and drag it to reorder. Swipe it left for more.") }}</p>
 <button type="button" class="ui-btn ui-btn--primary ui-btn--block" id="rxAdd">{{ icon("plus") }}{{ t("Add exercise") }}</button>
 
 {{ picker_sheet(equipment_options, muscle_options) }}
@@ -53,6 +53,7 @@
     "set": t("Set"), "kg": t("Kg"), "reps": t("Reps"), "add_set": t("Add set"),
     "note": t("Add note…"), "rest": t("Rest timer"), "off": t("Off"),
     "up": t("Move up"), "down": t("Move down"), "remove": t("Remove exercise"),
+    "replace": t("Replace exercise"), "replace_title": t("Replace {name}"), "options": t("Options"),
     "remove_set": t("Remove set"), "add_n": t("Add {n}"), "add_one": t("Add 1 exercise"),
     "pick": t("Pick exercises"), "more": t("Showing {shown} of {n}. Search to narrow it down."),
     "none": t("No exercises match."), "need_name": t("Give the routine a name."),
@@ -63,7 +64,9 @@
   },
 }|tojson }}</script>
 <script>
-  (function () {
+  (function boot() {
+    // ds-components.js loads deferred: on a full page load it runs after this script.
+    if (!window.dsSortable) { document.addEventListener("DOMContentLoaded", boot, { once: true }); return; }
 {{ picker_js() }}
     const PICK_TEXT = {{ picker_text() }};
     const config = document.getElementById("rxData");
@@ -71,6 +74,13 @@
     const D = JSON.parse(config.textContent);
     const T = D.text;
     const list = document.getElementById("rxList");
+    // Swipe an exercise left: its options (the ··· menu) and Remove. Icons from base.html.
+    const swipeIcon = function (name) { const n = document.querySelector('#dsHoldIcons [data-icon="' + name + '"]'); return n ? n.innerHTML : ""; };
+    // Hold an exercise and drag it to change the order.
+    dsSortable(list, { item: ".ui-rx", handle: ".ui-swipe__row", onMove: function (from, to) {
+      items.splice(to, 0, items.splice(from, 1)[0]);
+      touch(); render();
+    } });
     const empty = document.getElementById("rxEmpty");
     const hint = document.getElementById("rxHint");
     const nameInput = document.getElementById("rxName");
@@ -131,18 +141,22 @@
       const menu = el("details", "ui-menu");
       const summary = el("summary", "ui-iconbtn"); summary.innerHTML = icons.more; summary.setAttribute("aria-label", ex.name);
       const panel = el("div", "ui-menu__panel");
-      [[T.up, index > 0, function () { items.splice(index - 1, 0, items.splice(index, 1)[0]); }],
+      [[T.replace, true, function () { askReplace(index); return false; }],
+       [T.up, index > 0, function () { items.splice(index - 1, 0, items.splice(index, 1)[0]); }],
        [T.down, index < items.length - 1, function () { items.splice(index + 1, 0, items.splice(index, 1)[0]); }],
        [T.remove, true, function () { items.splice(index, 1); }]].forEach(function (a, i) {
         if (!a[1]) return;
-        const b = el("button", "ui-menu__item" + (i === 2 ? " ui-menu__item--danger" : ""), a[0]);
+        const b = el("button", "ui-menu__item" + (i === 3 ? " ui-menu__item--danger" : ""), a[0]);
         b.type = "button";
-        b.addEventListener("click", function () { menu.open = false; a[2](); touch(); render(); });
+        b.addEventListener("click", function () { menu.open = false; if (a[2]() === false) return; touch(); render(); });
         panel.append(b);
       });
       menu.append(summary, panel);
       head.append(ic, title, menu);
-      head.setAttribute("data-hold", "");  // hold it for the same menu (ds-components.js)
+      const swipe = dsSwipeActions(head, [
+        { label: T.options, icon: swipeIcon("edit"), run: function () { dsOpenActions(head); } },
+        { label: T.remove, icon: swipeIcon("trash"), danger: true, run: function () { items.splice(index, 1); touch(); render(); } },
+      ]);
 
       const note = el("input", "ui-rx__note");
       note.value = item.note; note.placeholder = T.note; note.maxLength = 300; note.setAttribute("aria-label", T.note);
@@ -172,7 +186,7 @@
         const inputs = list.children[index].querySelectorAll(".ui-sets__row:last-child input");
         if (inputs[0]) inputs[0].focus();
       });
-      node.append(head, note, rest, sets, addSet);
+      node.append(swipe, note, rest, sets, addSet);
       return node;
     }
 
@@ -194,6 +208,17 @@
       },
     });
     document.getElementById("rxAdd").addEventListener("click", function () { picker.open(); });
+
+    // Replace one exercise with another: its sets stay, with the kg cleared.
+    function askReplace(index) {
+      const ex = catalog[items[index].id];
+      picker.pickOne({ title: T.replace_title.replace("{name}", ex.name), muscle: ex.primary[0] || "", onPick: function (id) {
+        const item = items[index];
+        if (!item || id === item.id || !catalog[id]) return;
+        items[index] = { id: id, rest: item.rest, note: "", sets: item.sets.map(function (s) { return { kg: null, reps: s.reps, type: s.type }; }) };
+        touch(); render();
+      } });
+    }
 
     // ----- Save -----
     function fail(text) {

@@ -19,7 +19,7 @@
 </section>
 
 <div id="woList" class="ui-rxlist"></div>
-<p class="ui-muted ui-small ui-whint" id="woHint">{{ t("Machine taken? Hold an exercise to swap it, move it or remove it.") }}</p>
+<p class="ui-muted ui-small ui-whint" id="woHint">{{ t("Hold an exercise and drag it to reorder. Swipe it left to replace or remove it.") }}</p>
 <div class="ui-empty" id="woEmpty" hidden>{{ icon("strength") }}<span>{{ t("Add an exercise to get going.") }}</span></div>
 <button type="button" class="ui-btn ui-btn--primary ui-btn--block" id="woAdd">{{ icon("plus") }}{{ t("Add exercise") }}</button>
 <form action="{{ url_for('workout_discard', client_id=client.id, workout_id=workout.id) }}" method="POST" data-ds-confirm="{{ t('Discard this workout? Nothing from it will be saved.') }}">
@@ -96,7 +96,7 @@
     "workout": t("Workout"), "set": t("Set"), "previous": t("Previous"), "kg": t("Kg"), "reps": t("Reps"), "add_set": t("Add set"),
     "note": t("Add note…"), "rest": t("Rest timer"), "off": t("Off"),
     "up": t("Move up"), "down": t("Move down"), "remove": t("Remove exercise"),
-    "replace": t("Replace exercise"), "replace_title": t("Replace {name}"),
+    "replace": t("Replace exercise"), "replace_title": t("Replace {name}"), "options": t("Options"),
     "remove_done": t("Remove this exercise and its checked sets?"),
     "done_of": t("{done} of {n} sets done"), "check": t("Mark set {n} done"),
     "need_reps": t("Enter the reps first."), "bad_number": t("Check the kg and reps: use numbers from 0 to 1000."),
@@ -112,7 +112,9 @@
   },
 }|tojson }}</script>
 <script>
-  (function () {
+  (function boot() {
+    // ds-components.js loads deferred: on a full page load it runs after this script.
+    if (!window.dsSortable) { document.addEventListener("DOMContentLoaded", boot, { once: true }); return; }
 {{ picker_js() }}
     const PICK_TEXT = {{ picker_text() }};
     const config = document.getElementById("woData");
@@ -120,6 +122,8 @@
     const D = JSON.parse(config.textContent);
     const T = D.text;
     const list = document.getElementById("woList");
+    // Swipe an exercise left: its options (the ··· menu) and Remove. Icons from base.html.
+    const swipeIcon = function (name) { const n = document.querySelector('#dsHoldIcons [data-icon="' + name + '"]'); return n ? n.innerHTML : ""; };
     const empty = document.getElementById("woEmpty");
     const errorBox = document.getElementById("woError");
     const timeEl = document.getElementById("woTime");
@@ -321,11 +325,7 @@
         b.addEventListener("click", function () {
           menu.open = false;
           if (a[2] === "replace") { askReplace(i); return; }
-          if (a[2] === "remove") {
-            const drop = function () { state.items.splice(i, 1); persist(); render(); };
-            if (doneCount) dsShowConfirm(T.remove_done, drop); else drop();
-            return;
-          }
+          if (a[2] === "remove") { removeAt(i); return; }
           if (a[2] === "up") state.items.splice(i - 1, 0, state.items.splice(i, 1)[0]);
           else state.items.splice(i + 1, 0, state.items.splice(i, 1)[0]);
           persist(); render();
@@ -334,7 +334,10 @@
       });
       menu.append(summary, panel);
       head.append(ic, title, menu);
-      head.setAttribute("data-hold", "");  // hold it for the menu (ds-components.js): Replace is first
+      const swipe = dsSwipeActions(head, [
+        { label: T.options, icon: swipeIcon("edit"), run: function () { dsOpenActions(head); } },
+        { label: T.remove, icon: swipeIcon("trash"), danger: true, run: function () { removeAt(i); } },
+      ]);
 
       const note = el("input", "ui-rx__note");
       note.value = item.note; note.placeholder = T.note; note.maxLength = 300; note.setAttribute("aria-label", T.note);
@@ -364,8 +367,12 @@
         item.sets.push({ kg: last.kg, reps: last.reps, type: "normal", done: false });
         persist(); render();
       });
-      node.append(head, note, rest, sets, addSet);
+      node.append(swipe, note, rest, sets, addSet);
       return node;
+    }
+    function removeAt(i) {
+      const drop = function () { state.items.splice(i, 1); persist(); render(); };
+      if (state.items[i].sets.some(function (s) { return s.done; })) dsShowConfirm(T.remove_done, drop); else drop();
     }
 
     function render() {
@@ -379,7 +386,13 @@
       window.scrollTo(0, y);
     }
 
-    // ----- Replacing an exercise (the machine is taken): hold it, or use its menu -----
+    // Hold an exercise and drag it to change the order.
+    dsSortable(list, { item: ".ui-rx", handle: ".ui-swipe__row", onMove: function (from, to) {
+      state.items.splice(to, 0, state.items.splice(from, 1)[0]);
+      persist(); render();
+    } });
+
+    // ----- Replacing an exercise (the machine is taken): swipe it for its menu, or use ··· -----
     function askReplace(i) {
       const ex = catalog[state.items[i].id];
       picker.pickOne({ title: T.replace_title.replace("{name}", ex.name), muscle: ex.primary[0] || "",

@@ -1171,6 +1171,8 @@ PT = {
     # Hold for actions
     "Edit amount or meal": "Editar quantidade ou refeição",
     "Edit ingredients": "Editar ingredientes",
-    "Machine taken? Hold an exercise to swap it, move it or remove it.": "Máquina ocupada? Segure um exercício para trocá-lo, movê-lo ou removê-lo.",
     "Remove from diary": "Remover do diário",
+    "Hold an exercise and drag it to reorder. Swipe it left to replace or remove it.": "Segure um exercício e arraste para reordenar. Deslize para a esquerda para trocar ou remover.",
+    "Hold an exercise and drag it to reorder. Swipe it left for more.": "Segure um exercício e arraste para reordenar. Deslize para a esquerda para mais opções.",
+    "Options": "Opções",
 }

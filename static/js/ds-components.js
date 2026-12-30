@@ -336,7 +336,8 @@ dsSyncHistory(window.location.href);
 
   function actionsOf(item) {
     const own = Array.from(item.querySelectorAll("[data-hold-act], .ui-menu__item")).filter(function (src) {
-      return src.closest("[data-hold]") === item;
+      const owner = src.closest("[data-hold]");
+      return owner === item || !owner;
     });
     // A link can't hold forms, so its actions can live in a hidden block: data-hold-from="id".
     const from = item.getAttribute("data-hold-from") && document.getElementById(item.getAttribute("data-hold-from"));
@@ -385,6 +386,8 @@ dsSyncHistory(window.location.href);
     sheet.classList.add("is-open");
     return true;
   }
+  // For a control that opens an item's actions (a swipe's pencil): no finger is holding then.
+  window.dsOpenActions = function (item) { const ok = openFor(item); swallow = false; return ok; };
   function cancel() {
     clearTimeout(timer);
     if (holder) holder.classList.remove("is-holding");
@@ -427,4 +430,226 @@ dsSyncHistory(window.location.href);
     e.preventDefault();
     e.stopPropagation();
   }, true);
+})();
+
+/* ==========================================================================
+   Sheets: drag one down to close it (touch), as in native apps. It starts only when what is
+   under the finger is scrolled to its top, so dragging inside a list still scrolls the list.
+   ========================================================================== */
+(function () {
+  let sheet = null, startX = 0, startY = 0, lastY = 0, lastT = 0, speed = 0, decided = false;
+  function scrolledInside(target, sheetEl) {
+    for (let n = target; n; n = n.parentElement) {
+      if (n.scrollTop > 0) return true;
+      if (n === sheetEl) break;
+    }
+    return false;
+  }
+  document.addEventListener("touchstart", function (e) {
+    sheet = null;
+    if (e.touches.length !== 1) return;
+    const s = e.target.closest(".ui-sheet-backdrop.is-open > .ui-sheet");
+    if (!s || e.target.closest("input, textarea, select, [data-no-sheet-drag]") || scrolledInside(e.target, s)) return;
+    if (window.matchMedia("(min-width: 720px)").matches) return;  // centred dialog there
+    sheet = s; decided = false; speed = 0;
+    startX = e.touches[0].clientX; startY = lastY = e.touches[0].clientY; lastT = e.timeStamp;
+  }, { passive: true });
+  document.addEventListener("touchmove", function (e) {
+    if (!sheet) return;
+    const y = e.touches[0].clientY, dy = y - startY, dx = e.touches[0].clientX - startX;
+    if (!decided) {
+      if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return;
+      decided = true;
+      if (!(dy > 0 && Math.abs(dy) > Math.abs(dx))) { sheet = null; return; }
+      sheet.style.transition = "none";
+    }
+    if (e.cancelable) e.preventDefault();
+    if (e.timeStamp > lastT) speed = (y - lastY) / (e.timeStamp - lastT);
+    lastY = y; lastT = e.timeStamp;
+    sheet.style.transform = "translateY(" + Math.max(0, dy) + "px)";
+  }, { passive: false });
+  function end() {
+    const s = sheet;
+    sheet = null;
+    if (!s || !decided) return;
+    const dy = lastY - startY;
+    s.style.transition = "transform 220ms ease";
+    if (dy > 110 || (dy > 30 && speed > 0.3)) {  // far enough, or a quick flick
+      s.style.transform = "translateY(100%)";
+      s.parentElement.classList.remove("is-open");
+      setTimeout(function () { s.style.transition = ""; s.style.transform = ""; }, 260);
+    } else {
+      s.style.transform = "";
+      setTimeout(function () { s.style.transition = ""; }, 230);
+    }
+  }
+  document.addEventListener("touchend", end);
+  document.addEventListener("touchcancel", end);
+})();
+
+/* ==========================================================================
+   Reorder by holding and dragging: dsSortable(list, { item: ".ui-rx", handle: ".ui-rx__head",
+   onMove: function (from, to) {} }). While dragging the list has .is-sorting, which folds each
+   card to its handle (CSS), so the whole list fits on screen.
+   ========================================================================== */
+window.dsSortable = function (list, opts) {
+  const HOLD_MS = 420;
+  let timer = 0, sx = 0, sy = 0, drag = null, swallow = false, raf = 0;
+  const items = function () { return Array.from(list.children).filter(function (n) { return n.matches(opts.item); }); };
+  function clearHold() {
+    clearTimeout(timer);
+    list.querySelectorAll(".is-holding").forEach(function (n) { n.classList.remove("is-holding"); });
+  }
+  list.addEventListener("pointerdown", function (e) {
+    swallow = false;
+    if (e.button !== 0 || drag) return;
+    const handle = e.target.closest(opts.handle);
+    if (!handle || e.target.closest("input, textarea, select, summary, .ui-menu__panel, .ui-swipe__acts") || handle.classList.contains("is-swiped")) return;
+    const card = handle.closest(opts.item);
+    if (!card || items().length < 2) return;
+    sx = e.clientX; sy = e.clientY;
+    clearHold();
+    handle.classList.add("is-holding");
+    timer = setTimeout(function () { clearHold(); start(card, sy); }, HOLD_MS);
+  });
+  document.addEventListener("pointermove", function (e) {
+    if (drag) { move(e.clientY); return; }
+    if (timer && (Math.abs(e.clientX - sx) > 8 || Math.abs(e.clientY - sy) > 8)) clearHold();
+  });
+  document.addEventListener("pointerup", function () { clearHold(); if (drag) drop(); });
+  document.addEventListener("pointercancel", function () { clearHold(); if (drag) drop(); });
+  document.addEventListener("touchmove", function (e) { if (drag && e.cancelable) e.preventDefault(); }, { passive: false });
+  list.addEventListener("click", function (e) { if (swallow) { swallow = false; e.preventDefault(); e.stopPropagation(); } }, true);
+  list.addEventListener("contextmenu", function (e) { if (e.target.closest(opts.handle)) e.preventDefault(); });
+
+  function start(card, y) {
+    const all = items();
+    list.classList.add("is-sorting");
+    if (navigator.vibrate) { try { navigator.vibrate(15); } catch (e) {} }
+    // Folding moved the held card: scroll so it is under the finger again.
+    const r = card.getBoundingClientRect();
+    window.scrollBy(0, r.top + r.height / 2 - y);
+    const sy0 = window.scrollY;
+    const boxes = all.map(function (n) { const b = n.getBoundingClientRect(); return { top: b.top + sy0, h: b.height }; });
+    const from = all.indexOf(card);
+    const step = all.length > 1 ? Math.abs(boxes[1].top - boxes[0].top) : boxes[from].h;
+    drag = { card: card, all: all, from: from, to: from, boxes: boxes, step: step,
+             center0: boxes[from].top + boxes[from].h / 2, y: y };
+    card.classList.add("is-dragging");
+    move(y);
+  }
+  function move(y) {
+    drag.y = y;
+    const center = y + window.scrollY;
+    drag.card.style.transform = "translateY(" + (center - drag.center0) + "px)";
+    let to = 0;
+    drag.boxes.forEach(function (b, i) { if (i !== drag.from && b.top + b.h / 2 < center) to += 1; });
+    drag.to = to;
+    drag.all.forEach(function (n, i) {
+      if (i === drag.from) return;
+      let shift = 0;
+      if (i > drag.from && i <= to) shift = -drag.step;
+      else if (i < drag.from && i >= to) shift = drag.step;
+      n.style.transform = shift ? "translateY(" + shift + "px)" : "";
+    });
+    // Near the top or bottom of the screen, scroll the page along.
+    const edge = 80, h = window.innerHeight;
+    const speed = y < edge ? -Math.ceil((edge - y) / 6) : y > h - edge ? Math.ceil((y - (h - edge)) / 6) : 0;
+    cancelAnimationFrame(raf);
+    if (speed) raf = requestAnimationFrame(function () { window.scrollBy(0, speed); if (drag) move(drag.y); });
+  }
+  function drop() {
+    cancelAnimationFrame(raf);
+    const d = drag;
+    drag = null;
+    swallow = true;
+    d.all.forEach(function (n) { n.style.transform = ""; });
+    d.card.classList.remove("is-dragging");
+    list.classList.remove("is-sorting");
+    if (d.to !== d.from) opts.onMove(d.from, d.to);
+    // Unfolded: put the moved card's top where the finger let go.
+    const moved = items()[d.to];
+    if (moved) window.scrollBy(0, moved.getBoundingClientRect().top - d.y + 30);
+  }
+};
+
+/* ==========================================================================
+   Swipe a row left to show its actions behind it (on the right):
+   dsSwipeActions(row, [{ label, icon: "<svg…>", danger: true, run: function () {} }]).
+   Returns the wrapper to put in the row's place.
+   ========================================================================== */
+(function () {
+  let openRow = null;
+  function closeOpen() {
+    if (!openRow) return;
+    openRow.style.transform = "";
+    openRow.classList.remove("is-swiped");
+    openRow = null;
+  }
+  document.addEventListener("pointerdown", function (e) {
+    if (openRow && !e.target.closest(".ui-swipe") ) closeOpen();
+  });
+  window.dsSwipeActions = function (row, actions) {
+    const wrap = document.createElement("div");
+    wrap.className = "ui-swipe";
+    const acts = document.createElement("div");
+    acts.className = "ui-swipe__acts";
+    actions.forEach(function (a) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ui-swipe__btn" + (a.danger ? " is-danger" : "");
+      b.innerHTML = a.icon;
+      b.setAttribute("aria-label", a.label);
+      b.addEventListener("click", function () { closeOpen(); a.run(); });
+      acts.appendChild(b);
+    });
+    row.classList.add("ui-swipe__row");
+    wrap.append(acts, row);
+    const width = function () { return acts.offsetWidth || 112; };
+    let sx = 0, sy = 0, base = 0, x = 0, horiz = null, tracking = false, swallow = false;
+    row.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0 || e.target.closest("input, textarea, select, .ui-menu__panel")) return;
+      tracking = true; horiz = null; swallow = false;
+      sx = e.clientX; sy = e.clientY;
+      base = row.classList.contains("is-swiped") ? -width() : 0;
+    });
+    row.addEventListener("pointermove", function (e) {
+      if (!tracking) return;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      if (horiz === null) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        horiz = Math.abs(dx) > Math.abs(dy) * 1.2;
+        if (!horiz) { tracking = false; return; }
+        try { row.setPointerCapture(e.pointerId); } catch (err) {}
+        row.style.transition = "none";
+        if (openRow && openRow !== row) closeOpen();
+      }
+      x = Math.min(0, Math.max(-width() - 24, base + dx));
+      row.style.transform = "translateX(" + x + "px)";
+    });
+    function end() {
+      if (!tracking) return;
+      tracking = false;
+      if (!horiz) {
+        // A tap on an open row closes it instead of opening the item.
+        if (row.classList.contains("is-swiped")) { swallow = true; closeOpen(); }
+        return;
+      }
+      swallow = true;
+      row.style.transition = "";
+      if (x < -width() / 2) {
+        row.style.transform = "translateX(" + -width() + "px)";
+        row.classList.add("is-swiped");
+        openRow = row;
+      } else {
+        row.style.transform = "";
+        row.classList.remove("is-swiped");
+        if (openRow === row) openRow = null;
+      }
+    }
+    row.addEventListener("pointerup", end);
+    row.addEventListener("pointercancel", function () { if (horiz) end(); else tracking = false; });
+    row.addEventListener("click", function (e) { if (swallow) { swallow = false; e.preventDefault(); e.stopPropagation(); } }, true);
+    return wrap;
+  };
 })();

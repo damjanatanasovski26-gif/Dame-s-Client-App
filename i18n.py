@@ -1180,8 +1180,10 @@ MK = {
     # Hold for actions
     "Edit amount or meal": "Уреди количина или оброк",
     "Edit ingredients": "Уреди состојки",
-    "Machine taken? Hold an exercise to swap it, move it or remove it.": "Машината е зафатена? Задржи на вежба за да ја замениш, преместиш или отстраниш.",
     "Remove from diary": "Отстрани од дневникот",
+    "Hold an exercise and drag it to reorder. Swipe it left to replace or remove it.": "Задржи на вежба и повлечи за да го смениш редоследот. Повлечи ја лево за да ја замениш или отстраниш.",
+    "Hold an exercise and drag it to reorder. Swipe it left for more.": "Задржи на вежба и повлечи за да го смениш редоследот. Повлечи ја лево за повеќе.",
+    "Options": "Опции",
 }
 
 from i18n_pt import PT  # noqa: E402  (kept in its own file; it is long)
