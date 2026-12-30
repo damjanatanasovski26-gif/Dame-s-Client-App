@@ -7629,6 +7629,7 @@ def ping():
 import training  # noqa: E402
 import workouts  # noqa: E402
 import train_stats  # noqa: E402
+import workout_import  # noqa: E402
 
 # =========================
 # Start

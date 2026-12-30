@@ -68,6 +68,11 @@ class Workout(db.Model):
     # Running: {"items": [{"id", "rest", "note", "sets": [{"kg", "reps", "type", "done"}]}], "saved": ms}
     draft = db.Column(db.JSON, nullable=True)
     updated_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    # Imported from another app: "lyfta" or "hevy", and the key that stops a second import of the
+    # same workout. Null for workouts logged here.
+    source = db.Column(db.String(10), nullable=True)
+    import_key = db.Column(db.String(200), nullable=True)
+    __table_args__ = (db.Index("ix_workout_client_import_key", "client_id", "import_key"),)
 
 
 class WorkoutSet(db.Model):
@@ -87,6 +92,8 @@ class WorkoutSet(db.Model):
 
 
 def delete_client_workouts(client_id):
+    from workout_import import delete_client_imports  # workout_import.py imports this module
+    delete_client_imports(client_id)
     WorkoutSet.query.filter_by(client_id=client_id).delete(synchronize_session=False)
     Workout.query.filter_by(client_id=client_id).delete(synchronize_session=False)
 
@@ -140,13 +147,14 @@ def exercise_info(client_id, exercise_ids):
     rows = (WorkoutSet.query.with_entities(WorkoutSet.exercise_id, WorkoutSet.workout_id, WorkoutSet.exercise_index,
                                            WorkoutSet.position, WorkoutSet.set_type, WorkoutSet.kg, WorkoutSet.reps)
             .filter(WorkoutSet.client_id == client_id, WorkoutSet.exercise_id.in_(ids))
-            .order_by(WorkoutSet.workout_id, WorkoutSet.exercise_index, WorkoutSet.position).all())
+            .order_by(WorkoutSet.finished_at, WorkoutSet.workout_id, WorkoutSet.exercise_index, WorkoutSet.position).all())
     latest = {}
     for ex, wid, ex_index, _pos, set_type, kg, reps in rows:
         entry = info[ex]
         entry["seen"] = True
-        # Only one workout runs at a time per client, so the highest id is the latest one. An
-        # exercise done twice in that workout: "previous" follows its first appearance.
+        # Oldest first (by when it was done: imported history has newer ids than it is old), so the
+        # last workout seen is the latest. An exercise done twice in it: "previous" follows its
+        # first appearance.
         if latest.get(ex, (None,))[0] != wid:
             latest[ex] = (wid, ex_index)
             entry["prev"] = []
@@ -588,7 +596,7 @@ def exercise_tabs(exercise_id):
     rows = (db.session.query(WorkoutSet, Workout).join(Workout, Workout.id == WorkoutSet.workout_id)
             .filter(WorkoutSet.client_id == client.id, WorkoutSet.exercise_id == exercise_id,
                     Workout.finished_at.isnot(None))
-            .order_by(WorkoutSet.workout_id, WorkoutSet.exercise_index, WorkoutSet.position).all())
+            .order_by(WorkoutSet.finished_at, WorkoutSet.workout_id, WorkoutSet.exercise_index, WorkoutSet.position).all())
     if not rows:
         return {"stats": stats}
 
@@ -606,7 +614,7 @@ def exercise_tabs(exercise_id):
                     candidates[key][w.id] = (value, s, w)
     best_rank = {}
     for key in RECORDS:
-        top = sorted(candidates[key].values(), key=lambda c: (-c[0], c[1].id))[:3]
+        top = sorted(candidates[key].values(), key=lambda c: (-c[0], c[1].finished_at, c[1].id))[:3]
         if not top:
             continue
         entries = []

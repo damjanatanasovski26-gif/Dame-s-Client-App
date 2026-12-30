@@ -28,6 +28,7 @@ import exercise_library
 import training
 import workouts
 import train_stats
+import workout_import
 
 
 @event.listens_for(Engine, "connect")
@@ -2649,6 +2650,173 @@ class TrainerAppTests(unittest.TestCase):
         self.assertIn("122.5 kg", page)  # best 1RM
         self.assertIn("Push day", page)
         self.assertEqual(self.client.get(f"/exercises/barbell-bench-press?client={client_id + 1}").status_code, 404)
+
+    # ----- Importing history from Lyfta and Hevy -----
+
+    HEVY_HEADER = "title,start_time,end_time,description,exercise_title,superset_id,exercise_notes,set_index,set_type,weight_kg,reps,distance_km,duration_seconds,rpe\n"
+
+    def _upload_export(self, client_id, body, filename="workouts.csv"):
+        return self.client.post(f"/train/{client_id}/import", data={"export": (BytesIO(body), filename)},
+                                content_type="multipart/form-data", follow_redirects=False)
+
+    def _review_choices(self, review_url):
+        import re
+        page = self.client.get(review_url).data.decode()
+        return page, dict(re.findall(r'name="(ex-\d+)" value="([^"]*)"', page))
+
+    def test_import_hevy_history_review_records_and_reimport(self):
+        client_id = self._create_client(name="Alice")
+        self._create_user("alice_user", "pass123", role="client", client_id=client_id)
+        self._login("alice_user", "pass123")
+        self.assertIn("Import from Lyfta or Hevy", self.client.get(f"/train/{client_id}/history").data.decode())
+        self.assertEqual(self.client.get(f"/train/{client_id}/import").status_code, 200)
+
+        # Logged here first, today: the first bench press ever, so no record yet.
+        url = self._start_workout(client_id)
+        self._finish(url, [{"id": "barbell-bench-press", "sets": [{"kg": "110", "reps": "5", "type": "normal", "done": True}]}])
+        with app.app_context():
+            self.assertEqual(workouts.WorkoutSet.query.one().records, "")
+
+        body = (self.HEVY_HEADER
+                + '"Push","1 May 2026, 10:00","1 May 2026, 11:00","Easy day",Bench Press (Barbell),,,1,normal,80,5,,,\n'
+                + '"Push","1 May 2026, 10:00","1 May 2026, 11:00","Easy day",Bench Press (Barbell),,,0,warmup,40,10,,,\n'
+                + '"Push","1 May 2026, 10:00","1 May 2026, 11:00","Easy day",Plank,,,0,normal,,,,60,\n'
+                + '"Push","1 May 2026, 10:00","1 May 2026, 11:00","Easy day",Mystery Contraption,,,0,normal,20,12,,,\n'
+                + '"Push","8 May 2026, 10:00","8 May 2026, 11:15","",Bench Press (Barbell),,,0,normal,105,5,,,\n').encode()
+        resp = self._upload_export(client_id, body)
+        self.assertEqual(resp.status_code, 302, resp.data[:400])
+        review_url = resp.headers["Location"]
+        page, choices = self._review_choices(review_url)
+        self.assertIn("Not found (1)", page)
+        self.assertIn("Mystery Contraption", page)
+        self.assertIn("Barbell Bench Press", page)
+        self.assertIn("1 set has no reps", page)  # the plank
+        self.assertEqual(sorted(choices.values()), ["", "barbell-bench-press"])
+
+        resp = self.client.post(review_url, data=choices, follow_redirects=False)
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("Imported+2+workouts", resp.headers["Location"].replace("%20", "+"))
+        with app.app_context():
+            imported = workouts.Workout.query.filter(workouts.Workout.source == "hevy").order_by(workouts.Workout.started_at).all()
+            self.assertEqual([w.set_count for w in imported], [2, 1])
+            self.assertEqual(imported[0].seconds, 3600)
+            self.assertEqual(imported[0].note, "Easy day")
+            self.assertEqual(imported[0].volume, 800.0)  # 40 x 10 + 80 x 5
+            first_sets = workouts.WorkoutSet.query.filter_by(workout_id=imported[0].id).order_by(workouts.WorkoutSet.position).all()
+            self.assertEqual([(s.set_type, s.kg) for s in first_sets], [("warmup", 40.0), ("normal", 80.0)])  # by set_index
+            # Records over the whole history in date order: May 8 beats May 1, and today's 110 now
+            # beats May 8, so the workout logged here earns its records after all.
+            by_date = {w.id: w for w in workouts.Workout.query.all()}
+            sets = workouts.WorkoutSet.query.filter(workouts.WorkoutSet.set_type != "warmup").all()
+            records = sorted((by_date[s.workout_id].started_at, s.kg, s.records) for s in sets)
+            self.assertEqual([(kg, r) for _, kg, r in records], [(80.0, ""), (105.0, "weight,e1rm,volume"), (110.0, "weight,e1rm,volume")])
+            self.assertEqual(workouts.Workout.query.filter_by(source=None).one().record_count, 3)
+            self.assertEqual(workout_import.WorkoutImport.query.count(), 0)
+            self.assertEqual(workout_import.ExerciseAlias.query.count(), 0)  # clients' picks aren't remembered
+        info = self.client.get(f"/train/{client_id}/exercise-info?ids=barbell-bench-press").get_json()["info"]
+        self.assertEqual(info["barbell-bench-press"]["prev"], [[110.0, 5, "normal"]])  # the latest by date
+        self.assertIn("From Hevy", self.client.get(f"/train/{client_id}/history").data.decode())
+        with app.app_context():
+            imported_id = workouts.Workout.query.filter_by(source="hevy").first().id
+        page = self.client.get(f"/train/{client_id}/workouts/{imported_id}")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Barbell Bench Press", page.data.decode())
+        tabs = self.client.get(f"/exercises/barbell-bench-press?client={client_id}").data.decode()
+        self.assertIn("105", tabs)  # the imported May 8 set shows in its history and records
+
+        # The same export again adds nothing.
+        review_url = self._upload_export(client_id, body).headers["Location"]
+        page, choices = self._review_choices(review_url)
+        self.assertIn("Everything in this file is already in History.", page)
+        resp = self.client.post(review_url, data=choices, follow_redirects=True)
+        self.assertIn("Nothing new to import.", resp.data.decode())
+        with app.app_context():
+            self.assertEqual(workouts.Workout.query.count(), 3)
+
+        # Removing the imported history keeps what was logged here, and its records go back.
+        self.client.post(f"/train/{client_id}/import/remove")
+        with app.app_context():
+            self.assertEqual(workouts.Workout.query.count(), 1)
+            self.assertEqual(workouts.WorkoutSet.query.one().records, "")
+
+    def test_import_lyfta_workbook_and_remembered_names(self):
+        alice = self._create_client(name="Alice")
+        bob = self._create_client(name="Bob")
+        self._create_user("admin", "admin123", role="admin")
+        self._login("admin", "admin123")
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["Title", "Date", "Duration", "Description", "Notes", "Exercise", "Exercise Note", "Superset id",
+                      "Weight", "Reps", "RIR/RPE", "Distance", "Time", "Set Type"])
+        sheet.append(["Legs", "2026-06-02 18:00:00", "01:10:00", None, None, "Squat (Barbell)", "Deep", None, 60, 8, None, None, None, "WARMUP_SET"])
+        sheet.append(["Legs", "2026-06-02 18:00:00", "01:10:00", None, None, "Squat (Barbell)", "Deep", None, 120, 5, None, None, None, "NORMAL_SET"])
+        sheet.append(["Legs", "2026-06-02 18:00:00", "01:10:00", None, None, "Gym Special Pushdown", None, None, 30, 12, None, None, None, "DROP_SET"])
+        buf = BytesIO()
+        workbook.save(buf)
+        review_url = self._upload_export(alice, buf.getvalue(), "lyfta.xlsx").headers["Location"]
+        page, choices = self._review_choices(review_url)
+        self.assertIn("Lyfta", page)
+        rope = next(e["id"] for e in exercise_library.all_exercises() if e["name"] == "Cable Rope Pushdown")
+        missing = next(k for k, v in choices.items() if v == "")
+        choices[missing] = rope  # the coach picks it by hand
+        self.client.post(review_url, data=choices)
+        with app.app_context():
+            w = workouts.Workout.query.one()
+            self.assertEqual((w.source, w.logged_by, w.seconds, w.name), ("lyfta", "coach", 4200, "Legs"))
+            self.assertEqual([e["id"] for e in w.exercises], ["barbell-squat", rope])
+            self.assertEqual(w.exercises[0]["note"], "Deep")
+            self.assertEqual(sorted(s.set_type for s in workouts.WorkoutSet.query.all()), ["drop", "normal", "warmup"])
+            self.assertEqual(workout_import.ExerciseAlias.query.one().exercise_id, rope)
+
+        # The coach's pick is remembered for the next client's import.
+        review_url = self._upload_export(bob, buf.getvalue(), "lyfta.xlsx").headers["Location"]
+        page, choices = self._review_choices(review_url)
+        self.assertNotIn("Not found", page)
+        self.assertIn(rope, choices.values())
+
+        # Deleting a client takes the waiting import with it.
+        with app.app_context():
+            self.assertEqual(workout_import.WorkoutImport.query.filter_by(client_id=bob).count(), 1)
+            training.delete_client_training(bob)
+            db.session.commit()
+            self.assertEqual(workout_import.WorkoutImport.query.filter_by(client_id=bob).count(), 0)
+
+    def test_import_rejects_other_files_and_other_clients(self):
+        alice = self._create_client(name="Alice")
+        bob = self._create_client(name="Bob")
+        self._create_user("alice_user", "pass123", role="client", client_id=alice)
+        self._create_user("bob_user", "pass123", role="client", client_id=bob)
+        self._login("alice_user", "pass123")
+        resp = self.client.post(f"/train/{alice}/import", data={"export": (BytesIO(b"name,calories\nApple,52\n"), "food.csv")},
+                                content_type="multipart/form-data")
+        self.assertIn("doesn&#39;t look like a Lyfta or Hevy export", resp.data.decode())
+        body = (self.HEVY_HEADER + '"Pull","3 Jun 2026, 09:00","3 Jun 2026, 10:00","",Pull Up,,,0,normal,,8,,,\n').encode()
+        review_url = self._upload_export(alice, body).headers["Location"]
+
+        self.client.get("/logout")
+        self._login("bob_user", "pass123")
+        self.assertEqual(self.client.get(f"/train/{alice}/import").status_code, 403)
+        self.assertEqual(self.client.get(review_url).status_code, 403)
+        self.assertEqual(self.client.post(f"/train/{alice}/import/remove").status_code, 403)
+        import_id = review_url.rstrip("/").rsplit("/", 1)[1]
+        self.assertEqual(self.client.get(f"/train/{bob}/import/{import_id}").status_code, 404)
+
+    def test_import_name_matching(self):
+        with app.app_context():
+            matcher = workout_import.Matcher()
+            names = {e["name"] for e in exercise_library.all_exercises()}
+            self.assertEqual([v for v in workout_import.SYNONYMS.values() if v not in names], [])
+            for raw, expected in [
+                ("Bench Press (Barbell)", "Barbell Bench Press"), ("Squat (Barbell)", "Barbell Squat"),
+                ("Lat Pulldown (Cable)", "Lat Pulldown"), ("Bicep Curl (Dumbbell)", "Dumbbell Curl"),
+                ("Triceps Rope Pushdown", "Cable Rope Pushdown"), ("Pull Up", "Pull Ups"),
+                ("Seated Leg Curl (Machine)", "Seated Leg Curl"), ("Lever Leg Extension", "Machine Leg Extension"),
+                ("DB Incline Bench Press", "Dumbbell Incline Bench Press"), ("Decline Bench Press (Barbell)", "Decline Barbell Bench Press"),
+            ]:
+                exercise_id, how = matcher.match(raw)
+                self.assertEqual((matcher.by_id[exercise_id]["name"], how), (expected, "sure"), raw)
+            self.assertEqual(matcher.match("Hip Thrust (Smith Machine)")[1], "check")  # right movement, other equipment
+            self.assertEqual(matcher.match("Totally Unknown Thing"), (None, "missing"))
 
     def test_stats_muscles_streak_and_medals(self):
         # Every catalog muscle has a place on the map.

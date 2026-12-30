@@ -4,6 +4,17 @@
 {% set title = t("History") %}
 {% set hide_livebar = True %}
 
+{% macro import_link() -%}
+<a class="ui-card ui-row ui-statscard" href="{{ url_for('train_import', client_id=client.id) }}" data-ds-nav>
+  <span class="ui-section__icon">{{ icon("upload") }}</span>
+  <span class="ui-row__main">
+    <span class="ui-row__title">{{ t("Import from Lyfta or Hevy") }}</span>
+    <span class="ui-row__sub">{{ t("Bring your workout history so you don't start over") }}</span>
+  </span>
+  {{ chevron() }}
+</a>
+{%- endmacro %}
+
 {% block content %}
 {% call top(title_text, back_href=url_for('client_profile', client_id=client.id) if coach_viewing_client else None) %}{% endcall %}
 
@@ -27,7 +38,7 @@
     <span class="ui-row__title">{{ row.w.name }}</span>
     {% if row.w.record_count %}{{ medal("gold", row.w.record_count, t("1 new record") if row.w.record_count == 1 else t("{n} new records", n=row.w.record_count)) }}{% endif %}
   </span>
-  <span class="ui-row__sub">{{ row.when }}{% if row.w.logged_by == "coach" and not viewer_is_admin %} · {{ t("Logged by your coach") }}{% endif %}</span>
+  <span class="ui-row__sub">{{ row.when }}{% if row.w.source %} · {{ t("From {app}", app=import_sources.get(row.w.source, row.w.source)) }}{% elif row.w.logged_by == "coach" and not viewer_is_admin %} · {{ t("Logged by your coach") }}{% endif %}</span>
   <span class="ui-whist__stats">
     <span>{{ icon("clock", 14) }} {{ row.duration }}</span>
     <span>{{ row.w.volume|mkd }} kg</span>
@@ -41,6 +52,7 @@
   {% endif %}
 </a>
 {% else %}
+{{ import_link() }}
 <section class="ui-card">
   <div class="ui-empty">{{ icon("clock") }}<span>{{ t("No workouts yet. Start one from a routine, or start an empty workout.") }}</span></div>
 </section>
@@ -49,4 +61,5 @@
 {% if more %}
 {{ button(t("Show older"), href=url_for('train_history', client_id=client.id, page=page + 1), variant="secondary", block=True, nav=True) }}
 {% endif %}
+{% if workouts %}{{ import_link() }}{% endif %}
 {% endblock %}

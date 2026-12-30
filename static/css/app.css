@@ -1246,3 +1246,22 @@ body.ui.ui-page--stickytop .ui-wstats { position: static; box-shadow: none; }
 .ui-wdone__newmedals { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
 .ui-wdone__newmedal { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 5px; border-radius: 999px; background: rgba(255, 255, 255, .16); font-weight: 700; font-size: 14px; }
 .ui-wdone__newmedal .ui-milestone__disc { width: 28px; height: 28px; }
+
+/* ---------- Importing history from Lyfta or Hevy ---------- */
+.ui-import__lead { margin: 0 0 10px; }
+.ui-import__steps { margin: 0 0 14px; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.ui-import__facts p { margin: 0; }
+.ui-import__facts { display: flex; flex-direction: column; gap: 6px; }
+.ui-improw { gap: 4px; align-items: center; padding-right: 0; }
+.ui-improw__pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ui-improw__thumb { flex: none; display: flex; }
+.ui-improw .ui-row__main { min-width: 0; flex: 1; }
+.ui-improw .ui-row__title, .ui-improw .ui-row__sub { overflow-wrap: anywhere; }
+.ui-improw__to { color: var(--ink); font-weight: 600; }
+.ui-improw__none { color: var(--warn); font-weight: 600; }
+.ui-improw__edit { flex: none; color: var(--muted); display: flex; }
+.ui-improw__skip { flex: none; width: 36px; height: 36px; }
+.ui-filepick { display: flex; align-items: center; gap: 12px; padding: 14px; border: 1.5px dashed var(--line-strong, var(--line)); border-radius: var(--r-lg); background: var(--paper); cursor: pointer; }
+.ui-filepick:focus-within { outline: 2px solid var(--olive); outline-offset: 2px; }
+.ui-filepick .ui-row__main { min-width: 0; }
+.ui-filepick .ui-row__title { overflow-wrap: anywhere; }

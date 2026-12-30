@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% from "ui.html" import icon, top, csrf, button %}
+{% from "train/parts.html" import ex_thumb, picker_sheet, picker_js, picker_text with context %}
+{% set title = t("Check the exercises") %}
+{% set page_class = "ui-page--stickytop" %}
+
+{% macro name_row(r) -%}
+<div class="ui-row ui-improw" data-imp-row data-index="{{ r.index }}" data-name="{{ r.name }}">
+  <input type="hidden" name="ex-{{ r.index }}" value="{{ r.id }}" form="impForm">
+  <button type="button" class="ui-improw__pick" data-imp-change aria-label="{{ t('Change') }}: {{ r.name }}">
+    <span class="ui-improw__thumb">{% if r.id %}{{ ex_thumb(r.id, r.equipment) }}{% else %}<span class="ui-exthumb" aria-hidden="true">{{ icon("strength", 22) }}</span>{% endif %}</span>
+    <span class="ui-row__main">
+      <span class="ui-row__title">{{ r.name }}</span>
+      <span class="ui-row__sub"><span data-imp-label class="{{ 'ui-improw__to' if r.id else 'ui-improw__none' }}">{% if r.id %}→ {{ r.label }}{% else %}{{ t("Skipped") }}{% endif %}</span> · {{ t("1 set") if r.sets == 1 else t("{n} sets", n=r.sets) }}</span>
+    </span>
+    <span class="ui-improw__edit" aria-hidden="true">{{ icon("edit", 16) }}</span>
+  </button>
+  <button type="button" class="ui-iconbtn ui-improw__skip" data-imp-skip aria-label="{{ t('Skip {name}', name=r.name) }}"{% if not r.id %} hidden{% endif %}>{{ icon("close", 18) }}</button>
+</div>
+{%- endmacro %}
+
+{% block content %}
+{% call top(t("Check the exercises"), eyebrow=source_label, back_href=url_for('train_import', client_id=client.id)) %}
+  <button type="submit" class="ui-btn ui-btn--primary ui-btn--sm" form="impForm"{% if not new_count %} disabled{% endif %}>{{ t("Import") }}</button>
+{% endcall %}
+
+<section class="ui-routinestats" aria-label="{{ t('Summary') }}">
+  <div><span class="ui-label">{{ t("Workouts") }}</span><b class="num">{{ new_count }}</b></div>
+  <div><span class="ui-label">{{ t("Sets") }}</span><b class="num">{{ set_count }}</b></div>
+  <div><span class="ui-label">{{ t("Exercises") }}</span><b class="num">{{ rows|length }}</b></div>
+</section>
+<section class="ui-card ui-import__facts">
+  {% if first %}<p>{{ t("From {first} to {last}.", first=first.strftime("%d.%m.%Y"), last=last.strftime("%d.%m.%Y")) }}</p>{% endif %}
+  {% if already %}<p class="ui-muted">{{ t("1 workout in this file is already in History and will be left out.") if already == 1 else t("{n} workouts in this file are already in History and will be left out.", n=already) }}</p>{% endif %}
+  {% if skipped %}<p class="ui-muted">{{ t("1 set has no reps (a timed or distance set) and is left out.") if skipped == 1 else t("{n} sets have no reps (timed or distance sets) and are left out.", n=skipped) }}</p>{% endif %}
+  {% if not new_count %}<p><b>{{ t("Everything in this file is already in History.") }}</b></p>{% endif %}
+  <p class="ui-muted ui-small">{{ t("Each name from {app} is matched to an exercise in the library. Tap one to change it; skipped exercises aren't imported.", app=source_label) }}</p>
+</section>
+
+<form id="impForm" action="{{ url_for('train_import_review', client_id=client.id, import_id=pending.id) }}" method="POST">{{ csrf() }}</form>
+
+{% if missing %}
+<section class="ui-card ui-tilelist" aria-labelledby="impMissing">
+  <div class="ui-card__head"><h2 class="ui-card__title" id="impMissing">{{ t("Not found ({n})", n=missing|length) }}</h2></div>
+  <p class="ui-muted ui-small">{{ t("Tap one to pick the closest exercise, or leave it skipped.") }}</p>
+  <div class="ui-rows">{% for r in missing %}{{ name_row(r) }}{% endfor %}</div>
+</section>
+{% endif %}
+
+{% if check %}
+<section class="ui-card ui-tilelist" aria-labelledby="impCheck">
+  <div class="ui-card__head"><h2 class="ui-card__title" id="impCheck">{{ t("Check these ({n})", n=check|length) }}</h2></div>
+  <p class="ui-muted ui-small">{{ t("Best guesses. Tap any that are wrong to change them.") }}</p>
+  <div class="ui-rows">{% for r in check %}{{ name_row(r) }}{% endfor %}</div>
+</section>
+{% endif %}
+
+{% if sure %}
+<details class="ui-section"{% if not missing and not check %} open{% endif %}>
+  <summary>
+    <span class="ui-section__icon">{{ icon("check") }}</span>
+    <span class="ui-row__main">
+      <span class="ui-row__title">{{ t("Matched ({n})", n=sure|length) }}</span>
+      <span class="ui-row__sub">{{ t("Tap to look them over") }}</span>
+    </span>
+    <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  </summary>
+  <div class="ui-section__body"><div class="ui-rows">{% for r in sure %}{{ name_row(r) }}{% endfor %}</div></div>
+</details>
+{% endif %}
+
+<form action="{{ url_for('train_import_cancel', client_id=client.id, import_id=pending.id) }}" method="POST">
+  {{ csrf() }}
+  {{ button(t("Cancel import"), type="submit", variant="quiet", block=True) }}
+</form>
+
+{{ picker_sheet(equipment_options, muscle_options) }}
+<div hidden id="impIcons">
+  {% for key, label in equipment_options %}<span data-eq="{{ key }}" data-label="{{ label }}">{{ icon("eq-" ~ key) }}</span>{% endfor %}
+  <span data-icon="check">{{ icon("check", 18) }}</span>
+  <span data-icon="none">{{ icon("strength", 22) }}</span>
+</div>
+<script type="application/json" id="impData">{{ {
+  "rows": picker_rows,
+  "muscles": dict(muscle_options),
+  "text": {"skipped": t("Skipped")},
+}|tojson }}</script>
+<script>
+  (function () {
+{{ picker_js() }}
+    const config = document.getElementById("impData");
+    if (!config) return;
+    const D = JSON.parse(config.textContent);
+    const icons = {}, eqLabels = {}, byId = {};
+    document.querySelectorAll("#impIcons [data-eq]").forEach(function (el) { icons["eq-" + el.dataset.eq] = el.innerHTML; eqLabels[el.dataset.eq] = el.dataset.label; });
+    document.querySelectorAll("#impIcons [data-icon]").forEach(function (el) { icons[el.dataset.icon] = el.innerHTML; });
+    D.rows.forEach(function (r) { byId[r[0]] = r; });
+    const picker = trainPicker({ rows: D.rows, muscles: D.muscles, eqLabels: eqLabels, icons: icons, text: {{ picker_text() }}, onDone: function () {} });
+
+    function fold(s) { return (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+    const names = D.rows.map(function (r) { return fold(r[1] + " " + r[2]); });
+    // Start the search from the export's name, keeping only words the library has, so it never opens empty.
+    function searchFor(name) {
+      let words = fold(name.replace(/\([^)]*\)/g, " ")).split(/[^a-z0-9]+/).filter(function (w) { return w.length > 2; })
+        .map(function (w) { return w.length > 4 && w.slice(-1) === "s" ? w.slice(0, -1) : w; })
+        .filter(function (w) { return names.some(function (n) { return n.indexOf(w) !== -1; }); });
+      while (words.length > 1 && !names.some(function (n) { return words.every(function (w) { return n.indexOf(w) !== -1; }); })) words.shift();
+      return words.join(" ");
+    }
+    function setRow(row, id) {
+      const input = row.querySelector("input[type=hidden]");
+      const r = id ? byId[id] : null;
+      input.value = r ? r[0] : "";
+      const thumb = row.querySelector(".ui-improw__thumb");
+      thumb.textContent = "";
+      if (r) thumb.append(window.dsExThumb(r[0], icons["eq-" + r[2]]));
+      else { const span = document.createElement("span"); span.className = "ui-exthumb"; span.innerHTML = icons.none; thumb.append(span); }
+      const label = row.querySelector("[data-imp-label]");
+      label.textContent = r ? "→ " + r[1] : D.text.skipped;
+      label.className = r ? "ui-improw__to" : "ui-improw__none";
+      row.querySelector("[data-imp-skip]").hidden = !r;
+    }
+    document.querySelectorAll("[data-imp-row]").forEach(function (row) {
+      row.querySelector("[data-imp-change]").addEventListener("click", function () {
+        picker.pickOne({ title: row.dataset.name, search: searchFor(row.dataset.name), onPick: function (id) { setRow(row, id); } });
+      });
+      row.querySelector("[data-imp-skip]").addEventListener("click", function () { setRow(row, ""); });
+    });
+  })();
+</script>
+{% endblock %}

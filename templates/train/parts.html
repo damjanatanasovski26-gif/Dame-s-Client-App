@@ -220,9 +220,10 @@
       }
       return {
         open: function () { open(null); },
-        // Pick one exercise; onPick(id) gets it. Starts filtered to the same muscle.
+        // Pick one exercise; onPick(id) gets it. Starts filtered to the same muscle, or searching
+        // for mode.search.
         pickOne: function (mode) {
-          search.value = "";
+          search.value = mode.search || "";
           equip.value = "";
           muscle.value = mode.muscle || "";
           open(mode);
