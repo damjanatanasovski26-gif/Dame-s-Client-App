@@ -1197,3 +1197,52 @@ body.ui.ui-page--stickytop .ui-wstats { position: static; box-shadow: none; }
 .ui-excheck__fix { margin: 8px 0 0; line-height: 1.5; }
 .ui-excheck code, .ui-excheck__facts code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 500; background: rgba(0,0,0,.05); padding: 1px 5px; border-radius: 5px; word-break: break-all; }
 .ui-excheck__facts .ui-row__title { font-size: 14px; font-weight: 500; }
+
+/* ---------- Muscle map (front and back) ---------- */
+.ui-mmap__views { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; justify-items: center; }
+.ui-mmap__view { margin: 0; display: grid; justify-items: center; gap: 2px; width: 100%; max-width: 170px; }
+.ui-mmap__view svg { width: 100%; height: auto; display: block; overflow: visible; }
+.ui-mmap__view figcaption { font-size: 12px; font-weight: 700; color: var(--muted); }
+.ui-mmap__body { fill: #F1EADA; }
+.ui-mmap__m { stroke: var(--paper); stroke-width: 1.2; stroke-linejoin: round; cursor: pointer; transition: opacity .15s; }
+.ui-mmap__m.is-on { stroke: var(--ink); stroke-width: 1.6; }
+.ui-mmap--compact .ui-mmap__views { max-width: 260px; margin: 0 auto; }
+.ui-mmap--compact .ui-mmap__view { max-width: 96px; }
+.ui-mmap__pick { margin: 6px 0 0; text-align: center; font-size: 14px; font-weight: 700; color: var(--ink); min-height: 20px; }
+.ui-mmap__legend { display: flex; align-items: center; gap: 8px; justify-content: center; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.ui-mmap__legend i { width: 110px; height: 8px; border-radius: 4px; }
+
+/* ---------- Stats ---------- */
+.ui-stats__chartcard { position: relative; }
+.ui-visually-hidden { position: absolute !important; top: 0; left: 0; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.ui-ranges a { padding: 7px 12px; font-size: 13px; }
+.ui-stats__line { margin: -4px 2px 0; text-align: center; }
+.ui-stats__pick { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 2px; min-height: 22px; font-size: 14px; color: var(--muted); }
+.ui-stats__pick b { font-size: 17px; color: var(--ink); }
+.ui-statbar { fill: #A86A32; opacity: .55; }
+.ui-statbar.is-on { opacity: 1; }
+.ui-stats__muscles { margin-top: 10px; }
+.ui-stats__sets { font-weight: 700; font-size: 14px; color: var(--ink); white-space: nowrap; }
+.ui-medalrow + .ui-medalrow { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ui-medalrow__head { display: flex; align-items: baseline; gap: 8px; }
+.ui-medalrow__head b { font-family: var(--font-display); font-size: 28px; line-height: 1; }
+.ui-medalrow__list { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; padding: 10px 2px 4px; margin: 0 -2px; }
+.ui-medalrow__list::-webkit-scrollbar { display: none; }
+.ui-milestone { position: relative; flex: none; display: grid; justify-items: center; gap: 5px; width: 58px; text-align: center; }
+.ui-milestone__disc {
+  width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  color: #5A4200; background: radial-gradient(circle at 35% 30%, #FFEBA8, #E8B92F 58%, #C38E17);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .55), 0 1px 3px rgba(90, 66, 0, .3);
+}
+.ui-milestone--silver .ui-milestone__disc { color: #43474E; background: radial-gradient(circle at 35% 30%, #FFFFFF, #C9CDD3 58%, #A0A5AD); }
+.ui-milestone--bronze .ui-milestone__disc { color: #57300F; background: radial-gradient(circle at 35% 30%, #F7CDA6, #C9844E 58%, #A0602D); }
+.ui-milestone.is-locked .ui-milestone__disc { color: var(--muted); background: var(--khaki-tint); box-shadow: inset 0 0 0 1.5px var(--line); }
+.ui-milestone__label { font-size: 11.5px; font-weight: 700; line-height: 1.2; color: var(--ink); }
+.ui-milestone.is-locked .ui-milestone__label { color: var(--muted); font-weight: 500; }
+.ui-medalrow__next { display: grid; gap: 6px; margin-top: 6px; }
+.ui-card.ui-statscard { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; text-align: left; }
+.ui-statscard__nums { display: flex; gap: 16px; flex-wrap: wrap; }
+.ui-statscard__nums b { display: block; font-family: var(--font-display); font-size: 22px; line-height: 1.1; }
+.ui-wdone__newmedals { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
+.ui-wdone__newmedal { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 5px; border-radius: 999px; background: rgba(255, 255, 255, .16); font-weight: 700; font-size: 14px; }
+.ui-wdone__newmedal .ui-milestone__disc { width: 28px; height: 28px; }

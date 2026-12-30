@@ -20,6 +20,33 @@
 <span class="ui-exthumb{{ ' ui-exthumb--big' if big }}" aria-hidden="true">{{ icon("eq-" ~ equipment, 22) }}<img class="ui-exthumb__img" src="{{ url_for('static', filename='images/exercises/' ~ ex_id ~ '.webp') }}" alt="" loading="lazy" decoding="async" width="160" height="160"></span>
 {%- endmacro %}
 
+{# Front and back of the body, each muscle shaded by its sets (train_stats.muscle_map). Tap a
+   muscle to read its sets; the compact one (routine, workout) leaves out the legend. #}
+{% macro muscle_map(m, compact=False) -%}
+<div class="ui-mmap{{ ' ui-mmap--compact' if compact }}" data-mmap>
+  <div class="ui-mmap__views">
+    {% for v in m.views %}
+    <figure class="ui-mmap__view">
+      <svg viewBox="0 0 160 362" role="img" aria-label="{{ v.label }}: {% for s in v.shapes if s.on %}{{ s.label }} {{ s.sets }}{{ ', ' if not loop.last }}{% endfor %}">
+        {% for side in ("", "matrix(-1 0 0 1 160 0)") %}
+        <g{% if side %} transform="{{ side }}"{% endif %}>
+          <path class="ui-mmap__body" d="{{ v.body }}"/>
+          {% for s in v.shapes %}<path class="ui-mmap__m" d="{{ s.d }}" fill="{{ s.fill }}" data-m="{{ s.muscle }}" data-pick="{{ s.label }} · {{ s.sets }}"/>{% endfor %}
+        </g>
+        {% endfor %}
+        <ellipse class="ui-mmap__body" cx="80" cy="27" rx="17" ry="21"/>
+      </svg>
+      <figcaption>{{ v.label }}</figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+  <p class="ui-mmap__pick" data-mmap-pick aria-live="polite">{{ t("Tap a muscle to see its sets.") }}</p>
+  {% if not compact %}
+  <div class="ui-mmap__legend" aria-hidden="true"><span>{{ t("Fewer sets") }}</span><i style="background:linear-gradient(90deg, {{ m.low }}, {{ m.mid }}, {{ m.high }})"></i><span>{{ t("More sets") }}</span></div>
+  {% endif %}
+</div>
+{%- endmacro %}
+
 {% macro chevron() -%}
 <svg class="ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
 {%- endmacro %}
@@ -136,6 +163,7 @@
         const found = opts.rows.filter(function (r) {
           return (!eq || r[2] === eq) && (!m || r[3].indexOf(m) !== -1) && words.every(function (w) { return hay[r[0]].indexOf(w) !== -1; });
         });
+        window.dsRankExercises(found, words, function (r) { return [r[0], r[1], r[2]]; });
         list.textContent = "";
         found.slice(0, LIMIT).forEach(function (r) {
           const b = node("button", "ui-row ui-pick");

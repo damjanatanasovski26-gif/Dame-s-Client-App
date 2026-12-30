@@ -106,6 +106,29 @@ def get_exercise(exercise_id):
     return _load()["by_id"].get(exercise_id or "")
 
 
+# Gym staples: search puts these first among equally good matches, so "squat" starts with the
+# barbell squat rather than a banded or plyometric variant.
+STAPLES = (
+    "Barbell Squat", "Front Squat", "Dumbbell Goblet Squat", "Smith Machine Squat", "Machine Hack Squat",
+    "Bulgarian Split Squat", "Machine Leg Press", "Machine Leg Extension", "Lying Leg Curl", "Seated Leg Curl",
+    "Barbell Deadlift", "Barbell Romanian Deadlift", "Sumo Deadlift", "Trap Bar Deadlift", "Barbell Hip Thrust",
+    "Barbell Walking Lunge", "Walking Lunge", "Barbell Bench Press", "Barbell Incline Bench Press",
+    "Dumbbell Bench Press", "Dumbbell Incline Bench Press", "Machine Chest Press", "Dumbbell Chest Fly",
+    "Cable Pec Fly", "Machine Pec Fly", "Parallel Bar Dips", "Push Up", "Barbell Overhead Press",
+    "Standing Dumbbell Overhead Press", "Dumbbell Seated Overhead Press", "Arnold Press", "Dumbbell Lateral Raise",
+    "Cable Rope Face Pulls", "Pull Ups", "Chin Ups", "Machine Assisted Pull Up", "Lat Pulldown",
+    "Barbell Bent Over Row", "Dumbbell Single Arm Row", "Cable Seated Single Arm Row", "Barbell Shrug",
+    "Dumbbell Shrug", "Barbell Curl", "Dumbbell Curl", "Dumbbell Hammer Curl", "EZ Bar Preacher Curl",
+    "Cable Rope Pushdown", "Cable Bar Pushdown", "Cable Rope Overhead Tricep Extension", "Barbell Skullcrusher",
+    "Standing Calf Raise (Machine)", "Seated Calf Raise", "Crunches", "Hanging Leg Raise", "Front Plank on Elbows",
+)
+
+
+def staple_ids():
+    by_name = {e["name"].lower(): e["id"] for e in all_exercises()}
+    return [by_name[n.lower()] for n in STAPLES if n.lower() in by_name]
+
+
 def catalog_source():
     return _load()["source"]
 

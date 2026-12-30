@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "ui.html" import icon, top, flash, csrf, button %}
-{% from "train/parts.html" import tile, chevron, medal, ex_thumb %}
+{% from "train/parts.html" import tile, chevron, medal, ex_thumb, muscle_map with context %}
 {% set title = workout.name %}
 
 {% block content %}
@@ -25,6 +25,12 @@
   <h2>{{ t("Workout complete!") }}</h2>
   <div class="ui-wdone__big num">{{ workout.volume|mkd }} <small>kg</small></div>
   <span class="ui-wdone__sub">{{ t("lifted in total") }}</span>
+  {% set earned = new_medals(client.id, workout) %}
+  {% if earned %}
+  <div class="ui-wdone__newmedals">
+    {% for m in earned %}<span class="ui-wdone__newmedal ui-milestone--{{ m.tier }}"><span class="ui-milestone__disc" aria-hidden="true">{{ icon("check", 14) }}</span>{{ t("New medal") }}: {{ m.text }}</span>{% endfor %}
+  </div>
+  {% endif %}
   {% if workout.record_count %}
   <div class="ui-wdone__medals">
     {% for _ in range([workout.record_count, 5]|min) %}{{ medal("gold", "PR") }}{% endfor %}
@@ -41,6 +47,17 @@
   <div><span class="ui-label">{{ t("Records") }}</span><b class="num">{{ workout.record_count }}</b></div>
 </section>
 {% if workout.note %}<p class="ui-muted ui-routine__note">{{ workout.note }}</p>{% endif %}
+
+{% set wmap = workout_muscle_map(workout) %}
+{% if wmap.any %}
+<section class="ui-card" aria-labelledby="woMuscleTitle">
+  <div class="ui-card__head">
+    <h2 class="ui-card__title" id="woMuscleTitle">{{ t("Muscles worked") }}</h2>
+    <a class="ui-btn ui-btn--quiet ui-btn--sm" href="{{ url_for('train_stats', client_id=client.id) }}" data-ds-nav>{{ t("Stats") }}</a>
+  </div>
+  {{ muscle_map(wmap, compact=True) }}
+</section>
+{% endif %}
 
 {% if records %}
 <section class="ui-card" aria-labelledby="recordsTitle">

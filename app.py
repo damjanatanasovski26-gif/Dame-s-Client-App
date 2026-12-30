@@ -166,6 +166,7 @@ migrate = Migrate(app, db)
 
 # TalkToFit 3D exercise files: a storage bucket in production, a local folder in development.
 app.config.setdefault("EXERCISE_STORAGE", exercise_library.ExerciseStorage.from_env())
+app.jinja_env.globals["exercise_staples"] = exercise_library.staple_ids()
 
 
 @app.route("/manifest.webmanifest")
@@ -7627,6 +7628,7 @@ def ping():
 # Programs, routines and workouts: its routes and models register on import.
 import training  # noqa: E402
 import workouts  # noqa: E402
+import train_stats  # noqa: E402
 
 # =========================
 # Start

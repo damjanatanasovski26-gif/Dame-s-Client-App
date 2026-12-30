@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "ui.html" import icon, top, flash, button %}
-{% from "train/parts.html" import lib_tabs, workout_cta, medal, ex_thumb with context %}
+{% from "train/parts.html" import lib_tabs, workout_cta, medal, ex_thumb, chevron with context %}
 {% set title = t("History") %}
 {% set hide_livebar = True %}
 
@@ -10,6 +10,16 @@
 {{ flash(msg, err) }}
 {{ workout_cta(client, active) }}
 {{ lib_tabs(client, "history") }}
+
+{% set wk = this_week_stats(client.id) %}
+<a class="ui-card ui-row ui-statscard" href="{{ url_for('train_stats', client_id=client.id) }}" data-ds-nav>
+  <span class="ui-section__icon">{{ icon("chart") }}</span>
+  <span class="ui-row__main">
+    <span class="ui-row__title">{{ t("Stats, muscles and medals") }}</span>
+    <span class="ui-row__sub">{{ t("This week") }}: {{ t("1 workout") if wk.workouts == 1 else t("{n} workouts", n=wk.workouts) }} · {{ wk.volume|mkd }} kg{% if wk.streak > 1 %} · {{ t("{n} weeks in a row", n=wk.streak) }}{% endif %}</span>
+  </span>
+  {{ chevron() }}
+</a>
 
 {% for row in workouts %}
 <a class="ui-card ui-whist" href="{{ url_for('workout_page', client_id=client.id, workout_id=row.w.id) }}" data-ds-nav>

@@ -27,6 +27,7 @@ import app as app_module
 import exercise_library
 import training
 import workouts
+import train_stats
 
 
 @event.listens_for(Engine, "connect")
@@ -2439,6 +2440,11 @@ class TrainerAppTests(unittest.TestCase):
         self.assertIn("The secret key doesn", page)
         self.assertNotIn("s3cret", page)
 
+    def test_search_staples_are_all_in_the_catalog(self):
+        # A renamed exercise would silently drop out of the "best match first" list.
+        self.assertEqual(len(exercise_library.staple_ids()), len(exercise_library.STAPLES))
+        self.assertIn("barbell-squat", exercise_library.staple_ids())
+
     def test_every_exercise_has_a_picture(self):
         folder = os.path.join(app_module.app.static_folder, "images", "exercises")
         missing = [e["id"] for e in exercise_library.all_exercises()
@@ -2643,6 +2649,51 @@ class TrainerAppTests(unittest.TestCase):
         self.assertIn("122.5 kg", page)  # best 1RM
         self.assertIn("Push day", page)
         self.assertEqual(self.client.get(f"/exercises/barbell-bench-press?client={client_id + 1}").status_code, 404)
+
+    def test_stats_muscles_streak_and_medals(self):
+        # Every catalog muscle has a place on the map.
+        drawn = set(train_stats.FRONT) | set(train_stats.BACK)
+        self.assertEqual(set(exercise_library.MUSCLES) - drawn, set())
+        # Weeks in a row, counted back from this week; a week not over yet doesn't break it.
+        wed = date(2026, 12, 30)
+        self.assertEqual(train_stats.week_streak([date(2026, 12, 21), date(2026, 12, 14)], wed), 2)
+        self.assertEqual(train_stats.week_streak([date(2026, 12, 28), date(2026, 12, 21), date(2026, 12, 7)], wed), 2)
+        self.assertEqual(train_stats.week_streak([date(2026, 12, 7)], wed), 0)
+        # Chart buckets: days, weeks from Monday, months.
+        self.assertEqual(len(train_stats.buckets(7, wed, None)), 7)
+        weeks = train_stats.buckets(30, wed, None)
+        self.assertEqual((len(weeks), weeks[-1][0]), (5, date(2026, 12, 28)))
+        months = train_stats.buckets(365, wed, None)
+        self.assertEqual((len(months), months[0][0], months[-1][0]), (12, date(2026, 1, 1), date(2026, 12, 1)))
+        # Helpers count their share of a set; warm-ups don't count.
+        sets = train_stats.sets_per_muscle([("barbell-bench-press", "normal"), ("barbell-bench-press", "warmup")])
+        self.assertEqual(sets, {"Chest": 1.0, "Front Delts": 0.6, "Triceps": 0.6})
+        ladder = train_stats.medal_ladder(12_000, train_stats.VOLUME_MEDALS, train_stats.tonnes)
+        self.assertEqual((ladder["earned"], ladder["next"], ladder["next_label"]), (3, 25_000, "25 t"))
+
+        client_id = self._create_client(name="Alice")
+        bob = self._create_client(name="Bob")
+        self._create_user("alice_user", "pass123", role="client", client_id=client_id)
+        self._login("alice_user", "pass123")
+        url = self._start_workout(client_id)
+        heavy = [{"id": "barbell-bench-press", "sets": [{"kg": "100", "reps": "10", "done": True}] * 2}]
+        self.assertEqual(self._finish(url, heavy).status_code, 200)
+        # 2,000 kg: the first workout and the 1 t medal, on the summary.
+        page = self.client.get(url.split("?")[0] + "?done=1").data.decode()
+        self.assertIn("New medal", page)
+        self.assertIn("1 t lifted in total", page)
+        self.assertIn("Your first workout", page)
+        self.assertIn('data-m="Chest"', page)
+
+        stats = self.client.get(f"/train/{client_id}/stats?range=7")
+        self.assertEqual(stats.status_code, 200)
+        html = stats.data.decode()
+        self.assertIn("2,000", html)
+        self.assertIn("Chest · 2 sets", html)
+        self.assertIn("Next medal: 5 t", html)
+        self.assertIn("Stats, muscles and medals", self.client.get(f"/train/{client_id}/history").data.decode())
+        self.assertEqual(self.client.get(f"/train/{client_id}/stats?range=bogus").status_code, 200)
+        self.assertEqual(self.client.get(f"/train/{bob}/stats").status_code, 403)
 
     def test_workout_access_discard_and_cleanup(self):
         alice = self._create_client(name="Alice")

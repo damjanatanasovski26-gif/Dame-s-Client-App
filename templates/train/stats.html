@@ -1,0 +1,210 @@
+{% extends "base.html" %}
+{% from "ui.html" import icon, top %}
+{% from "train/parts.html" import muscle_map with context %}
+{% set title = t("Stats") %}
+
+{% block content %}
+{{ top(t("Stats"), eyebrow=title_text, back_href=url_for('train_history', client_id=client.id)) }}
+
+<nav class="ui-subnav ui-ranges" aria-label="{{ t('Time range') }}">
+  {% for key, label in ranges %}
+  <a href="{{ url_for('train_stats', client_id=client.id, range=key) }}" data-ds-nav class="{{ 'is-active' if range == key }}"{% if range == key %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+
+<section class="ui-routinestats ui-routinestats--4" aria-label="{{ t('Summary') }}">
+  <div><span class="ui-label">{{ t("Workouts") }}</span><b class="num">{{ stats.workouts }}</b></div>
+  <div><span class="ui-label">{{ t("Time") }}</span><b class="num">{{ stats.duration }}</b></div>
+  <div><span class="ui-label">{{ t("Volume") }}</span><b class="num">{{ stats.volume|mkd }} <small>kg</small></b></div>
+  <div title="{{ t('Weeks in a row with a workout') }}"><span class="ui-label">{{ t("Streak") }}</span><b class="num">{{ stats.streak }} <small>{{ t("wk") }}</small></b></div>
+</section>
+<p class="ui-muted ui-small ui-stats__line">
+  {{ t("1 set") if stats.sets == 1 else t("{n} sets", n=stats.sets) }} ·
+  {{ t("1 new record") if stats.records == 1 else t("{n} new records", n=stats.records) }}
+</p>
+
+{% if not stats.workouts %}
+<section class="ui-card">
+  <div class="ui-empty">{{ icon("chart") }}<span>{{ t("No workouts in this time. Finish a workout and its numbers show up here.") }}</span></div>
+</section>
+{% else %}
+<section class="ui-card ui-stats__chartcard" aria-labelledby="statsChartTitle">
+  <div class="ui-card__head">
+    <h2 class="ui-card__title" id="statsChartTitle">{{ t("Per day") if range == "7" else t("Per week") if range in ("30", "90") else t("Per month") }}</h2>
+  </div>
+  <div class="ui-seg ui-exmetric" id="stMetric" role="group" aria-label="{{ t('Chart') }}">
+    {% for key, label, unit in chart_metrics %}<button type="button" data-metric="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>{% endfor %}
+  </div>
+  <p class="ui-stats__pick" id="stPick" aria-live="polite"></p>
+  <div class="ui-chart" id="stChart"><svg id="stChartSvg" role="img" tabindex="0"></svg></div>
+  <div class="ui-visually-hidden"><table>
+    <caption>{{ t("Workouts, volume and time") }}</caption>
+    <tr><th>{{ t("When") }}</th>{% for key, label, unit in chart_metrics %}<th>{{ label }}</th>{% endfor %}</tr>
+    {% for b in stats.chart %}<tr><td>{{ b.long }}</td><td>{{ b.workouts }}</td><td>{{ b.volume }} kg</td><td>{{ b.minutes }} {{ t("min") }}</td></tr>{% endfor %}
+  </table></div>
+</section>
+
+<section class="ui-card" aria-labelledby="statsMuscleTitle">
+  <div class="ui-card__head"><h2 class="ui-card__title" id="statsMuscleTitle">{{ t("Muscles worked") }}</h2></div>
+  <p class="ui-muted ui-small">{{ t("Sets per muscle. A muscle that only helps counts part of a set.") }}</p>
+  {{ muscle_map(stats.map) }}
+  {% if stats.muscles %}
+  <div class="ui-rows ui-stats__muscles">
+    {% for m in stats.muscles %}
+    <div class="ui-row{{ ' ui-stats__more' if loop.index > 6 }}"{% if loop.index > 6 %} hidden{% endif %}>
+      <span class="ui-row__main">
+        <span class="ui-row__title">{{ m.label }}</span>
+        <span class="ui-bar ui-exmuscle__bar"><i style="width:{{ (m.share * 100)|round|int }}%"></i></span>
+      </span>
+      <span class="ui-stats__sets num">{{ m.sets }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% if stats.muscles|length > 6 %}<button type="button" class="ui-btn ui-btn--quiet ui-btn--sm" id="stMore">{{ t("Show all muscles") }}</button>{% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="ui-card" aria-labelledby="statsMedalTitle">
+  <div class="ui-card__head"><h2 class="ui-card__title" id="statsMedalTitle">{{ t("Medals") }}</h2></div>
+  {% for key, ladder, big, caption in [
+      ("volume", life.volume_medals, life.volume_label, t("lifted in total")),
+      ("workouts", life.workout_medals, life.workouts|string, t("workouts finished"))] %}
+  <div class="ui-medalrow">
+    <div class="ui-medalrow__head">
+      <b class="num">{{ big }}</b><span class="ui-muted">{{ caption }}</span>
+    </div>
+    <div class="ui-medalrow__list" role="list">
+      {% for m in ladder.medals %}
+      <span class="ui-milestone ui-milestone--{{ m.tier }}{{ ' is-locked' if not m.earned }}" role="listitem"
+            title="{{ m.label }}{{ '' if m.earned else ' · ' ~ t('Not yet') }}">
+        <span class="ui-milestone__disc" aria-hidden="true">{{ icon("check", 14) if m.earned else icon("lock", 13) }}</span>
+        <span class="ui-milestone__label">{{ m.label }}</span>
+        <span class="ui-visually-hidden">{{ t("Earned") if m.earned else t("Not yet") }}</span>
+      </span>
+      {% endfor %}
+    </div>
+    {% if ladder.next %}
+    <div class="ui-medalrow__next">
+      <span class="ui-bar"><i style="width:{{ (ladder.progress * 100)|round|int }}%"></i></span>
+      <span class="ui-small ui-muted">{{ t("Next medal: {label}", label=ladder.next_label) }}</span>
+    </div>
+    {% else %}
+    <p class="ui-small ui-muted">{{ t("Every medal earned.") }}</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+
+{% if stats.workouts %}
+<script type="application/json" id="stData">{{ {"chart": stats.chart, "metrics": chart_metrics}|tojson }}</script>
+<script>
+  (function () {
+    const data = document.getElementById("stData");
+    if (!data) return;
+    const D = JSON.parse(data.textContent);
+    const svg = document.getElementById("stChartSvg"), box = document.getElementById("stChart"), pick = document.getElementById("stPick");
+    const NS = "http://www.w3.org/2000/svg";
+    let metric = D.metrics[0], bars = [], focus = -1;
+
+    function node(name, attrs, parent) {
+      const n = document.createElementNS(NS, name);
+      Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+      parent.appendChild(n);
+      return n;
+    }
+    function fmt(v) { return Math.round(v).toLocaleString("en-US") + (metric[2] ? " " + metric[2] : ""); }
+    function valueText(v) {
+      if (metric[0] === "workouts") return v === 1 ? {{ t("1 workout")|tojson }} : {{ t("{n} workouts")|tojson }}.replace("{n}", v);
+      return fmt(v);
+    }
+    function niceStep(span) {
+      const raw = span / 3, mag = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+      const n = raw / mag;
+      return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * mag;
+    }
+    function draw() {
+      if (box.clientWidth === 0) return;
+      const W = box.clientWidth, H = 200, L = 40, R = 8, T = 12, B = 24;
+      svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+      svg.setAttribute("width", W);
+      svg.setAttribute("height", H);
+      svg.setAttribute("aria-label", metric[1]);
+      svg.textContent = "";
+      const vals = D.chart.map(function (b) { return b[metric[0]] || 0; });
+      const top = Math.max.apply(null, vals.concat([metric[0] === "workouts" ? 3 : 1]));
+      const step = metric[0] === "workouts" ? Math.max(1, Math.ceil(top / 3)) : niceStep(top);
+      const hi = Math.ceil(top / step) * step;
+      function y(v) { return T + (hi - v) / hi * (H - T - B); }
+      for (let v = 0; v <= hi + step / 2; v += step) {
+        node("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "ui-chart__grid" }, svg);
+        const label = node("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end", class: "ui-chart__axis" }, svg);
+        label.textContent = v >= 10000 ? Math.round(v / 1000) + "k" : Math.round(v).toLocaleString("en-US");
+      }
+      const n = vals.length, slot = (W - L - R) / n, bw = Math.max(4, Math.min(28, slot - 2));
+      // Every label when they fit, else every second or third.
+      const every = slot >= 30 ? 1 : slot >= 16 ? 2 : 3;
+      bars = vals.map(function (v, i) {
+        const cx = L + slot * (i + 0.5), top = y(v), base = y(0);
+        if (v > 0) {
+          const h = Math.max(2, base - top), r = Math.min(4, bw / 2, h);
+          // Rounded at the top only, flat on the baseline.
+          node("path", { class: "ui-statbar", "data-i": i, d:
+            "M" + (cx - bw / 2) + " " + base + "V" + (base - h + r) + "Q" + (cx - bw / 2) + " " + (base - h) + " " + (cx - bw / 2 + r) + " " + (base - h) +
+            "H" + (cx + bw / 2 - r) + "Q" + (cx + bw / 2) + " " + (base - h) + " " + (cx + bw / 2) + " " + (base - h + r) + "V" + base + "Z" }, svg);
+        }
+        if ((n - 1 - i) % every === 0) {
+          const lab = node("text", { x: cx, y: H - 6, "text-anchor": "middle", class: "ui-chart__axis" }, svg);
+          lab.textContent = D.chart[i].short;
+        }
+        return { cx: cx, v: v, b: D.chart[i] };
+      });
+      // Taps anywhere in a bar's column pick it: a bigger target than the bar.
+      bars.forEach(function (q, i) {
+        const hit = node("rect", { x: q.cx - slot / 2, y: 0, width: slot, height: H, fill: "transparent", "data-i": i }, svg);
+        hit.addEventListener("pointerenter", function () { show(i); });
+        hit.addEventListener("pointerdown", function () { show(i); });
+      });
+      // Until someone picks a bar, show the latest one with something in it.
+      if (focus < 0) {
+        focus = vals.length - 1;
+        while (focus > 0 && !vals[focus]) focus--;
+      }
+      show(focus);
+    }
+    function show(i) {
+      focus = Math.max(0, Math.min(bars.length - 1, i));
+      const q = bars[focus];
+      if (!q) return;
+      pick.innerHTML = "";
+      const b = document.createElement("b"); b.textContent = valueText(q.v);
+      const s = document.createElement("span"); s.textContent = q.b.long;
+      pick.append(b, s);
+      svg.querySelectorAll(".ui-statbar").forEach(function (n) { n.classList.toggle("is-on", Number(n.dataset.i) === focus); });
+    }
+    svg.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowLeft") { show(focus - 1); e.preventDefault(); }
+      if (e.key === "ArrowRight") { show(focus + 1); e.preventDefault(); }
+    });
+    document.querySelectorAll("#stMetric [data-metric]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        metric = D.metrics.filter(function (m) { return m[0] === btn.dataset.metric; })[0];
+        document.querySelectorAll("#stMetric [data-metric]").forEach(function (b) { b.setAttribute("aria-pressed", String(b === btn)); });
+        draw();
+      });
+    });
+    const more = document.getElementById("stMore");
+    if (more) more.addEventListener("click", function () {
+      document.querySelectorAll(".ui-stats__more").forEach(function (n) { n.hidden = false; });
+      more.remove();
+    });
+    let timer = null;
+    window.addEventListener("resize", function onResize() {
+      if (!document.body.contains(svg)) { window.removeEventListener("resize", onResize); return; }
+      clearTimeout(timer); timer = setTimeout(draw, 120);
+    });
+    draw();
+  })();
+</script>
+{% endif %}
+{% endblock %}

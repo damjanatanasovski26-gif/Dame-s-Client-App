@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "ui.html" import icon, top, flash, csrf, button, sheet %}
-{% from "train/parts.html" import tile, chevron, start_button, ex_thumb with context %}
+{% from "train/parts.html" import tile, chevron, start_button, ex_thumb, muscle_map with context %}
 {% set title = routine.name %}
 
 {% block content %}
@@ -32,9 +32,13 @@
   <div><span class="ui-label">{{ t("Exercises") }}</span><b class="num">{{ stats.exercises }}</b></div>
 </section>
 {% if stats.muscles %}
-<div class="ui-chips ui-musclechips" aria-label="{{ t('Muscles worked') }}">
-  {% for m in stats.muscles %}<span class="ui-pill ui-pill--plain">{{ m }}</span>{% endfor %}
-</div>
+<section class="ui-card" aria-labelledby="rtMuscleTitle">
+  <div class="ui-card__head"><h2 class="ui-card__title" id="rtMuscleTitle">{{ t("Muscles worked") }}</h2></div>
+  {{ muscle_map(routine_muscle_map(routine), compact=True) }}
+  <div class="ui-chips ui-musclechips">
+    {% for m in stats.muscles %}<span class="ui-pill ui-pill--plain">{{ m }}</span>{% endfor %}
+  </div>
+</section>
 {% endif %}
 {% if routine.created_by == "coach" and not viewer_is_admin %}<p class="ui-muted ui-small">{{ t("From your coach. You can't change it here, but you can change anything while you train, or duplicate it to make your own version.") }}</p>{% endif %}
 
